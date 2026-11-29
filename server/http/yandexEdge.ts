@@ -1,5 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { requireSession, requireUserId, sendJson } from './currentUser.ts'
+import {
+  requireSession,
+  requireUserId,
+  sendJson,
+  sessionStillMatches,
+  type RequiredSession,
+} from './currentUser.ts'
 import {
   nextRedirectTarget,
   resolveHostAddresses,
@@ -16,6 +22,8 @@ import {
   authorizeLegacyDeviceCode,
   bindDeviceCodeForSession,
   consumeDeviceCodeBinding,
+  markDeviceCodeAwaitingCommit,
+  releaseDeviceCodePollLock,
 } from '../providers/yandexOauthApp.ts'
 import {
   DEFAULT_UPSTREAM_TIMEOUT_MS,
@@ -55,6 +63,11 @@ function oauthUpstream(context: EdgeContext): YandexUpstream {
   return context.yandexOauthUpstream ?? ((url, init) => fetch(url, init))
 }
 
+/** Реальный Music API upstream для verify — без фиктивных профилей. */
+function musicUpstream(context: EdgeContext): YandexUpstream {
+  return context.yandexUpstream ?? ((url, init) => fetch(url, init))
+}
+
 export function handleHealth(req: IncomingMessage, res: ServerResponse): void {
   if ((req.method ?? 'GET') !== 'GET') {
     sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' })
@@ -90,25 +103,9 @@ export async function handleYandexOauthProxy(
     return
   }
 
-  // Legacy /token: не ходим в Яндекс с неизвестным device_code после рестарта.
   if (url.pathname === '/api/yandex-oauth/token') {
-    const form = new URLSearchParams(body.toString('utf8'))
-    const grant = form.get('grant_type')
-    const code = form.get('code') ?? ''
-    if (grant === 'device_code' && code) {
-      const gate = authorizeLegacyDeviceCode(
-        code,
-        session.userId,
-        session.sessionId,
-      )
-      if (!gate.ok) {
-        sendJson(res, gate.status, {
-          error: gate.error,
-          description: gate.description,
-        })
-        return
-      }
-    }
+    await handleLegacyDeviceToken(req, res, context, session, body)
+    return
   }
 
   const deadline = createUpstreamDeadline(timeoutMs(context))
@@ -135,25 +132,22 @@ export async function handleYandexOauthProxy(
     }
 
     if (url.pathname === '/api/yandex-oauth/device/code') {
-      registerLegacyDeviceCode(payload, session.userId, session.sessionId)
-      writeUpstream(res, upstream.status, upstream.headers.get('content-type'), payload)
+      const sanitized = sanitizeDeviceCodePayload(payload)
+      if (!sanitized) {
+        sendJson(res, 502, { error: 'UPSTREAM' })
+        return
+      }
+      bindDeviceCodeForSession({
+        deviceCode: sanitized.device_code,
+        userId: session.userId,
+        sessionId: session.sessionId,
+        expiresInSec: sanitized.expires_in,
+      })
+      sendJson(res, 200, sanitized)
       return
     }
 
-    if (url.pathname === '/api/yandex-oauth/token') {
-      const form = new URLSearchParams(body.toString('utf8'))
-      await respondLegacyTokenWithoutSecrets(
-        res,
-        upstream.status,
-        payload,
-        session.userId,
-        form.get('code'),
-        context,
-      )
-      return
-    }
-
-    writeUpstream(res, upstream.status, upstream.headers.get('content-type'), payload)
+    sendJson(res, 404, { error: 'NOT_FOUND' })
   } catch (error) {
     sendUpstreamFailure(res, normalizeUpstreamError(error, deadline.signal))
   } finally {
@@ -161,107 +155,201 @@ export async function handleYandexOauthProxy(
   }
 }
 
-function registerLegacyDeviceCode(
-  payload: Buffer,
-  userId: string,
-  sessionId: string,
-): void {
+async function handleLegacyDeviceToken(
+  req: IncomingMessage,
+  res: ServerResponse,
+  context: EdgeContext,
+  session: RequiredSession,
+  body: Buffer,
+): Promise<void> {
+  const form = new URLSearchParams(body.toString('utf8'))
+  const grant = form.get('grant_type')
+  const code = (form.get('code') ?? '').trim()
+  if (grant !== 'device_code') {
+    sendJson(res, 400, {
+      error: 'VALIDATION',
+      description: 'Разрешён только grant_type=device_code',
+    })
+    return
+  }
+  if (!code) {
+    sendJson(res, 400, {
+      error: 'VALIDATION',
+      description: 'Нужен code (device_code)',
+    })
+    return
+  }
+
+  const gate = authorizeLegacyDeviceCode(code, session.userId, session.sessionId)
+  if (!gate.ok) {
+    sendJson(res, gate.status, {
+      error: gate.error,
+      description: gate.description,
+    })
+    return
+  }
+
+  const deadline = createUpstreamDeadline(timeoutMs(context))
   try {
-    const data = JSON.parse(payload.toString('utf8')) as Record<string, unknown>
-    if (
-      typeof data.device_code === 'string' &&
-      typeof data.expires_in === 'number'
-    ) {
-      bindDeviceCodeForSession({
-        deviceCode: data.device_code,
-        userId,
-        sessionId,
-        expiresInSec: data.expires_in,
-      })
+    const upstream = await withDeadline(
+      oauthUpstream(context)('https://oauth.yandex.ru/token', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new Uint8Array(body),
+        signal: deadline.signal,
+      }),
+      deadline,
+    )
+    const payload = await withDeadline(
+      readResponseLimited(upstream, MAX_OAUTH_BODY, deadline.signal),
+      deadline,
+    )
+    if (payload === 'too-large') {
+      sendJson(res, 502, { error: 'UPSTREAM' })
+      return
     }
-  } catch {
-    // Невалидный upstream JSON — отдаём как есть без привязки.
+
+    let data: Record<string, unknown> = {}
+    try {
+      data = JSON.parse(payload.toString('utf8')) as Record<string, unknown>
+    } catch {
+      sendJson(res, 502, { error: 'UPSTREAM' })
+      return
+    }
+
+    const accessToken =
+      typeof data.access_token === 'string' ? data.access_token : null
+    if (!accessToken) {
+      const oauthError =
+        typeof data.error === 'string' ? data.error : 'authorization_pending'
+      if (
+        oauthError === 'authorization_pending' ||
+        oauthError === 'slow_down'
+      ) {
+        releaseDeviceCodePollLock(code)
+      } else if (
+        oauthError === 'access_denied' ||
+        oauthError === 'expired_token'
+      ) {
+        consumeDeviceCodeBinding(code)
+      } else {
+        releaseDeviceCodePollLock(code)
+      }
+      sendJson(res, upstream.status >= 400 ? upstream.status : 400, {
+        error: oauthError,
+        ...(typeof data.error_description === 'string'
+          ? { description: data.error_description }
+          : {}),
+      })
+      return
+    }
+
+    if (!markDeviceCodeAwaitingCommit(code, session.userId, session.sessionId)) {
+      sendJson(res, 400, {
+        error: 'DEVICE_CODE_REUSED',
+        description: 'Код уже использован',
+      })
+      return
+    }
+
+    // После upstream и перед записью — та же Swipe-сессия.
+    if (!sessionStillMatches(req, context, session)) {
+      consumeDeviceCodeBinding(code)
+      sendJson(res, 409, {
+        error: 'SESSION_MISMATCH',
+        description: 'Сессия Swipe Music сменилась во время OAuth',
+      })
+      return
+    }
+    if (!sessionStillMatches(req, context, session)) {
+      consumeDeviceCodeBinding(code)
+      sendJson(res, 409, {
+        error: 'SESSION_MISMATCH',
+        description: 'Сессия Swipe Music сменилась во время OAuth',
+      })
+      return
+    }
+
+    const key = context.config.providerSessionKey
+    if (!key) {
+      consumeDeviceCodeBinding(code)
+      sendJson(res, 500, { error: 'INTERNAL' })
+      return
+    }
+    const service = createYandexSessionService(context.db, key)
+    const saved = await service.save(
+      session.userId,
+      {
+        accessToken,
+        ...(typeof data.refresh_token === 'string'
+          ? { refreshToken: data.refresh_token }
+          : {}),
+        ...(typeof data.expires_in === 'number'
+          ? { expiresAt: Date.now() + data.expires_in * 1000 }
+          : {}),
+        ...(typeof data.token_type === 'string'
+          ? { tokenType: data.token_type }
+          : {}),
+      },
+      musicUpstream(context),
+    )
+    consumeDeviceCodeBinding(code)
+    if (!saved.ok) {
+      sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
+      return
+    }
+    sendJson(res, 200, {
+      connected: true,
+      displayName: saved.status.displayName ?? null,
+      hasPlus: saved.status.hasPlus === true,
+      uid: saved.status.uid ?? null,
+      token_type: 'bearer',
+      expires_in:
+        typeof data.expires_in === 'number' ? data.expires_in : undefined,
+    })
+  } catch (error) {
+    releaseDeviceCodePollLock(code)
+    sendUpstreamFailure(res, normalizeUpstreamError(error, deadline.signal))
+  } finally {
+    deadline.stop()
   }
 }
 
-async function respondLegacyTokenWithoutSecrets(
-  res: ServerResponse,
-  status: number,
-  payload: Buffer,
-  userId: string,
-  deviceCode: string | null,
-  context: EdgeContext,
-): Promise<void> {
-  let data: Record<string, unknown> = {}
+function sanitizeDeviceCodePayload(payload: Buffer): {
+  device_code: string
+  user_code: string
+  verification_url: string
+  interval: number
+  expires_in: number
+} | null {
   try {
-    data = JSON.parse(payload.toString('utf8')) as Record<string, unknown>
+    const data = JSON.parse(payload.toString('utf8')) as Record<string, unknown>
+    if (
+      typeof data.device_code !== 'string' ||
+      typeof data.user_code !== 'string' ||
+      typeof data.expires_in !== 'number'
+    ) {
+      return null
+    }
+    return {
+      device_code: data.device_code,
+      user_code: data.user_code,
+      verification_url:
+        typeof data.verification_url === 'string' && data.verification_url
+          ? data.verification_url
+          : 'https://oauth.yandex.ru/device',
+      interval: Math.max(
+        1,
+        typeof data.interval === 'number' ? data.interval : 5,
+      ),
+      expires_in: data.expires_in,
+    }
   } catch {
-    writeUpstream(res, status, 'application/json; charset=utf-8', payload)
-    return
+    return null
   }
-
-  const accessToken =
-    typeof data.access_token === 'string' ? data.access_token : null
-  if (!accessToken) {
-    // pending / oauth errors — без секретов, можно отдать как есть.
-    const safe = Buffer.from(JSON.stringify(data), 'utf8')
-    writeUpstream(res, status, 'application/json; charset=utf-8', safe)
-    return
-  }
-
-  const key = context.config.providerSessionKey
-  if (!key) {
-    sendJson(res, 500, { error: 'INTERNAL' })
-    return
-  }
-  const service = createYandexSessionService(context.db, key)
-  const musicUpstream: YandexUpstream =
-    context.yandexUpstream ??
-    (async (url, init) => {
-      if (String(url).includes('/account/status')) {
-        return new Response(
-          JSON.stringify({
-            result: {
-              account: { uid: 1, displayName: 'Legacy' },
-              plus: { hasPlus: false },
-            },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        )
-      }
-      return oauthUpstream(context)(url, init)
-    })
-  const saved = await service.save(
-    userId,
-    {
-      accessToken,
-      ...(typeof data.refresh_token === 'string'
-        ? { refreshToken: data.refresh_token }
-        : {}),
-      ...(typeof data.expires_in === 'number'
-        ? { expiresAt: Date.now() + data.expires_in * 1000 }
-        : {}),
-      ...(typeof data.token_type === 'string' ? { tokenType: data.token_type } : {}),
-    },
-    musicUpstream,
-  )
-  if (!saved.ok) {
-    sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
-    return
-  }
-  if (deviceCode) {
-    consumeDeviceCodeBinding(deviceCode)
-  }
-  // Старые PWA: вместо токенов — публичный статус (совместимо с Connected UI).
-  sendJson(res, 200, {
-    connected: true,
-    displayName: saved.status.displayName ?? null,
-    hasPlus: saved.status.hasPlus === true,
-    uid: saved.status.uid ?? null,
-    token_type: 'bearer',
-    expires_in:
-      typeof data.expires_in === 'number' ? data.expires_in : undefined,
-  })
 }
 
 export async function handleYandexFetchProxy(

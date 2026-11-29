@@ -580,6 +580,84 @@ test('oauth provider responses never echo access_token or refresh_token', async 
   assert.equal(token.text.includes('refreshToken'), false)
 })
 
+test('device code stays locked until save; second poll cannot exchange again', async () => {
+  clearDeviceCodeBindingsForTests()
+  const cookie = await sessionCookie()
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  tokenMode = 'success'
+  // account/status fail → save fails after exchange; code must be consumed
+  musicMode = 'unauthorized'
+  const failed = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(failed.status, 401)
+  calls.length = 0
+  musicMode = 'ok'
+  const retry = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(retry.status, 400)
+  assert.ok(
+    retry.body.error === 'UNKNOWN_DEVICE_CODE' ||
+      retry.body.error === 'DEVICE_CODE_REUSED',
+  )
+  assert.equal(calls.some((item) => item.url.includes('/token')), false)
+})
+
+test('device token rejects after logout/login (new Swipe sessionId)', async () => {
+  clearDeviceCodeBindingsForTests()
+  const email = `ya-session-recheck-${Date.now()}@example.com`
+  const registered = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      firstName: 'Recheck',
+      lastName: 'User',
+      email,
+      password,
+    },
+  })
+  assert.equal(registered.status, 201)
+  const cookie1 = registered.cookie!.split(';')[0]!
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie: cookie1,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie: cookie1,
+  })
+  await api('/api/auth/logout', { method: 'POST', cookie: cookie1 })
+  const login2 = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  })
+  assert.equal(login2.status, 200)
+  const cookie2 = login2.cookie!.split(';')[0]!
+  tokenMode = 'success'
+  calls.length = 0
+  const result = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie: cookie2,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.error, 'SESSION_MISMATCH')
+  assert.equal(calls.some((item) => item.url.includes('/token')), false)
+})
+
 test('401 without refresh is REAUTH_REQUIRED and does not wipe session', async () => {
   const cookie = await sessionCookie()
   await api('/api/me/providers/yandex/oauth-app', {

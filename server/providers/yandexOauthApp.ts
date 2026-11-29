@@ -21,10 +21,12 @@ type DeviceCodeBinding = {
   userId: string
   sessionId: string
   expiresAt: number
-  /** Уже успешно обменян — повторный poll без upstream. */
+  /** Уже успешно обменян / сохранён — повторный poll без upstream. */
   consumed: boolean
-  /** Идёт обмен токена — защита от гонки двух success. */
+  /** Идёт обмен или ждём commit после save. */
   finalizing: boolean
+  /** Токен получен от Яндекса, ждём успешного save на сервере. */
+  awaitingCommit: boolean
 }
 
 const deviceCodeOwners = new Map<string, DeviceCodeBinding>()
@@ -42,8 +44,32 @@ export function clearDeviceCodeBindingsForTests(): void {
   deviceCodeOwners.clear()
 }
 
+/** Удаляет binding после успешного (или окончательно проваленного) save. */
 export function consumeDeviceCodeBinding(deviceCode: string): void {
   deviceCodeOwners.delete(deviceCode)
+}
+
+/**
+ * Фиксирует, что upstream уже отдал токен: повторный poll блокируется,
+ * consume — только после save вызывающей стороной.
+ */
+export function markDeviceCodeAwaitingCommit(
+  deviceCode: string,
+  userId: string,
+  sessionId: string,
+): boolean {
+  const binding = deviceCodeOwners.get(deviceCode)
+  if (
+    !binding ||
+    binding.userId !== userId ||
+    binding.sessionId !== sessionId ||
+    binding.consumed
+  ) {
+    return false
+  }
+  binding.awaitingCommit = true
+  binding.finalizing = true
+  return true
 }
 
 export function bindDeviceCodeForSession(input: {
@@ -59,6 +85,7 @@ export function bindDeviceCodeForSession(input: {
     expiresAt: Date.now() + Math.max(1, input.expiresInSec) * 1000,
     consumed: false,
     finalizing: false,
+    awaitingCommit: false,
   })
 }
 
@@ -80,13 +107,13 @@ function authorizeDevicePoll(
   if (binding.userId !== userId || binding.sessionId !== sessionId) {
     return { ok: false, error: 'SESSION_MISMATCH' }
   }
-  if (binding.consumed) {
+  if (binding.consumed || binding.awaitingCommit) {
     return { ok: false, error: 'DEVICE_CODE_REUSED' }
   }
   return { ok: true, binding }
 }
 
-/** Gate для legacy /api/yandex-oauth/token — без upstream при fail-closed. */
+/** Gate для legacy /api/yandex-oauth/token — без upstream при fail-closed; сразу lock. */
 export function authorizeLegacyDeviceCode(
   deviceCode: string,
   userId: string,
@@ -100,19 +127,35 @@ export function authorizeLegacyDeviceCode(
       description: string
     } {
   const auth = authorizeDevicePoll(deviceCode, userId, sessionId)
-  if (auth.ok) {
-    return { ok: true }
+  if (!auth.ok) {
+    return {
+      ok: false,
+      status: auth.error === 'SESSION_MISMATCH' ? 409 : 400,
+      error: auth.error,
+      description:
+        auth.error === 'UNKNOWN_DEVICE_CODE'
+          ? 'Код устарел или сервер перезапущен — начните подключение заново'
+          : auth.error === 'DEVICE_CODE_REUSED'
+            ? 'Код уже использован'
+            : 'OAuth-попытка привязана к другой сессии Swipe Music',
+    }
   }
-  return {
-    ok: false,
-    status: auth.error === 'SESSION_MISMATCH' ? 409 : 400,
-    error: auth.error,
-    description:
-      auth.error === 'UNKNOWN_DEVICE_CODE'
-        ? 'Код устарел или сервер перезапущен — начните подключение заново'
-        : auth.error === 'DEVICE_CODE_REUSED'
-          ? 'Код уже использован'
-          : 'OAuth-попытка привязана к другой сессии Swipe Music',
+  if (auth.binding.finalizing) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'DEVICE_CODE_REUSED',
+      description: 'Код уже обменивается',
+    }
+  }
+  auth.binding.finalizing = true
+  return { ok: true }
+}
+
+export function releaseDeviceCodePollLock(deviceCode: string): void {
+  const binding = deviceCodeOwners.get(deviceCode)
+  if (binding && !binding.awaitingCommit && !binding.consumed) {
+    binding.finalizing = false
   }
 }
 
@@ -412,7 +455,14 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
                   : undefined,
           }
         }
-        completeDeviceFinalize(deviceCode, true)
+        // Consume только после save в route — здесь лишь блокируем повторный обмен.
+        if (!markDeviceCodeAwaitingCommit(deviceCode, userId, sessionId)) {
+          return {
+            ok: false,
+            error: 'DEVICE_CODE_REUSED',
+            description: 'Код уже использован',
+          }
+        }
         return {
           ok: true,
           value: {

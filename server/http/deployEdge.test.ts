@@ -141,6 +141,8 @@ before(async () => {
     mail: createMemoryMailSender(),
     limiter: createForgotPasswordLimiter(100, 15 * 60 * 1000),
     ...createRelaxedAuthGuards(),
+    // Music account/status verify — тот же mock (без фиктивного профиля в edge).
+    yandexUpstream: yandexOauthUpstream,
     yandexOauthUpstream,
     yandexMetadataUpstream,
     resolveMetadataHost: async () => ['77.88.8.8'],
@@ -249,6 +251,72 @@ test('legacy token rejects unknown device_code without upstream', async () => {
   assert.equal(result.status, 400)
   assert.equal(JSON.parse(result.text).error, 'UNKNOWN_DEVICE_CODE')
   assert.equal(calls.length, 0)
+})
+
+test('legacy token allows only device_code grant and strips secrets', async () => {
+  clearDeviceCodeBindingsForTests()
+  const cookie = await sessionCookie()
+  const rejected = await request('/api/yandex-oauth/token', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=authorization_code&code=abc&client_secret=leak',
+  })
+  assert.equal(rejected.status, 400)
+  assert.equal(JSON.parse(rejected.text).error, 'VALIDATION')
+  assert.equal(rejected.text.includes('leak'), false)
+  assert.equal(rejected.text.includes('access_token'), false)
+
+  await request('/api/yandex-oauth/device/code', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'client_id=music',
+  })
+  const ok = await request('/api/yandex-oauth/token', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=device_code&code=device',
+  })
+  assert.equal(ok.status, 200)
+  assert.equal(ok.text.includes('upstream-token'), false)
+  assert.equal(ok.text.includes('upstream-refresh'), false)
+  assert.equal(ok.text.includes('access_token'), false)
+  assert.match(ok.text, /"connected":true/)
+  assert.match(ok.text, /"displayName":"Legacy"/)
+})
+
+test('legacy token binds to sessionId; parallel exchange is rejected', async () => {
+  clearDeviceCodeBindingsForTests()
+  const cookie = await sessionCookie()
+  await request('/api/yandex-oauth/device/code', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'client_id=music',
+  })
+  const first = await request('/api/yandex-oauth/token', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=device_code&code=device',
+  })
+  assert.equal(first.status, 200)
+  calls.length = 0
+  const second = await request('/api/yandex-oauth/token', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=device_code&code=device',
+  })
+  assert.equal(second.status, 400)
+  assert.ok(
+    ['UNKNOWN_DEVICE_CODE', 'DEVICE_CODE_REUSED'].includes(
+      JSON.parse(second.text).error,
+    ),
+  )
+  assert.equal(calls.some((item) => item.url.includes('/token')), false)
 })
 
 test('unsupported yandex oauth path is rejected', async () => {

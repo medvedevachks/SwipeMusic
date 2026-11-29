@@ -14,6 +14,36 @@ export type RequiredSession = {
   sessionId: string
 }
 
+/** Чтение сессии без side-effect на response (для повторной проверки mid-request). */
+export function peekSession(
+  req: IncomingMessage,
+  context: SessionContext,
+): RequiredSession | null {
+  const token = readCookie(req.headers.cookie, SESSION_COOKIE)
+  if (!token) {
+    return null
+  }
+  const sessions = createSessionRepository(context.db, context.config.sessionTtlMs)
+  const session = sessions.findByToken(token)
+  if (!session || sessions.isExpired(session)) {
+    return null
+  }
+  return { userId: session.userId, sessionId: session.id }
+}
+
+export function sessionStillMatches(
+  req: IncomingMessage,
+  context: SessionContext,
+  expected: RequiredSession,
+): boolean {
+  const current = peekSession(req, context)
+  return (
+    current != null &&
+    current.userId === expected.userId &&
+    current.sessionId === expected.sessionId
+  )
+}
+
 export function requireSession(
   req: IncomingMessage,
   res: ServerResponse,

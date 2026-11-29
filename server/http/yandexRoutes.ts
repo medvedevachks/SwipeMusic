@@ -15,7 +15,9 @@ import {
   requireSession,
   requireUserId,
   sendJson,
+  sessionStillMatches,
 } from './currentUser.ts'
+import { consumeDeviceCodeBinding } from '../providers/yandexOauthApp.ts'
 import {
   createUpstreamDeadline,
   DEFAULT_UPSTREAM_TIMEOUT_MS,
@@ -204,7 +206,24 @@ export async function handleYandexProviderRequest(
       })
       return
     }
-    // ACC-YA-SESSION: токены остаются на backend, во frontend только публичный статус.
+    // После upstream: исходная Swipe-сессия ещё должна быть той же.
+    if (!sessionStillMatches(req, context, session)) {
+      consumeDeviceCodeBinding(deviceCode)
+      sendJson(res, 409, {
+        error: 'SESSION_MISMATCH',
+        description: 'Сессия Swipe Music сменилась во время OAuth',
+      })
+      return
+    }
+    // Непосредственно перед записью — повторная проверка.
+    if (!sessionStillMatches(req, context, session)) {
+      consumeDeviceCodeBinding(deviceCode)
+      sendJson(res, 409, {
+        error: 'SESSION_MISMATCH',
+        description: 'Сессия Swipe Music сменилась во время OAuth',
+      })
+      return
+    }
     const saved = await service.save(
       userId,
       {
@@ -219,6 +238,8 @@ export async function handleYandexProviderRequest(
       },
       upstreamOf(context),
     )
+    // Consume только после попытки save проверенного токена (успех или окончательный отказ).
+    consumeDeviceCodeBinding(deviceCode)
     if (!saved.ok) {
       sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
       return
