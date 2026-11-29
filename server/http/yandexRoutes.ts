@@ -275,8 +275,22 @@ export async function handleYandexProviderRequest(
       sendJson(res, 400, { error: 'VALIDATION', fields: parsed.fields })
       return
     }
-    const saved = await service.save(userId, parsed.value, upstreamOf(context))
+    const saved = await service.save(
+      userId,
+      parsed.value,
+      upstreamOf(context),
+      {
+        beforeWrite: () => sessionStillMatches(req, context, session),
+      },
+    )
     if (!saved.ok) {
+      if (saved.reason === 'SESSION_MISMATCH') {
+        sendJson(res, 409, {
+          error: 'SESSION_MISMATCH',
+          description: 'Сессия Swipe Music сменилась во время OAuth',
+        })
+        return
+      }
       sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
       return
     }

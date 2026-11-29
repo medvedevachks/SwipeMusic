@@ -1,28 +1,31 @@
 /**
  * DEV-only: читает защищённый `.data/yandex-oauth.dev.env` (или env)
  * и сохраняет oauth-app для пользователя через API.
- * Не печатает секреты.
+ * Не печатает секреты. Пароль только через скрытый ввод (не CLI).
  *
  * Usage:
- *   node --experimental-strip-types server/scripts/applyDevYandexOauth.mjs \
- *     --base http://127.0.0.1:8791 --email a@example.com --password '...'
+ *   node server/scripts/applyDevYandexOauth.mjs \
+ *     --base http://127.0.0.1:8791 --email a@example.com
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stdin as input, stdout as output } from 'node:process'
+import readline from 'node:readline'
 
 function parseArgs(argv) {
-  const out = { base: 'http://127.0.0.1:8791', email: '', password: '' }
+  const out = { base: 'http://127.0.0.1:8791', email: '' }
   for (let i = 2; i < argv.length; i += 1) {
     const key = argv[i]
     const value = argv[i + 1]
+    if (key === '--password') {
+      console.error('Do not pass --password on the CLI; use the hidden prompt')
+      process.exit(2)
+    }
     if (key === '--base' && value) {
       out.base = value
       i += 1
     } else if (key === '--email' && value) {
       out.email = value
-      i += 1
-    } else if (key === '--password' && value) {
-      out.password = value
       i += 1
     }
   }
@@ -82,12 +85,74 @@ function loadCredentials() {
   }
 }
 
+/** Скрытый ввод пароля: без эха, без логирования значения. */
+function promptHidden(label) {
+  return new Promise((resolve, reject) => {
+    if (!input.isTTY || typeof input.setRawMode !== 'function') {
+      reject(new Error('Need an interactive TTY for hidden password input'))
+      return
+    }
+    output.write(label)
+    input.setRawMode(true)
+    input.resume()
+    input.setEncoding('utf8')
+    let value = ''
+    const onData = (chunk) => {
+      const chars = String(chunk)
+      for (const char of chars) {
+        if (char === '\n' || char === '\r' || char === '\u0004') {
+          cleanup()
+          output.write('\n')
+          resolve(value)
+          return
+        }
+        if (char === '\u0003') {
+          cleanup()
+          output.write('\n')
+          reject(new Error('interrupted'))
+          return
+        }
+        if (char === '\u007f' || char === '\b') {
+          value = value.slice(0, -1)
+          continue
+        }
+        if (char < ' ' && char !== '\t') {
+          continue
+        }
+        value += char
+      }
+    }
+    const cleanup = () => {
+      input.off('data', onData)
+      input.setRawMode(false)
+      input.pause()
+    }
+    input.on('data', onData)
+  })
+}
+
+async function promptEmailIfNeeded(current) {
+  if (current) {
+    return current
+  }
+  const rl = readline.createInterface({ input, output })
+  try {
+    return await new Promise((resolve) => {
+      rl.question('Email: ', (answer) => resolve(String(answer ?? '').trim()))
+    })
+  } finally {
+    rl.close()
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv)
-  if (!args.email || !args.password) {
-    console.error('Need --email and --password')
+  const email = await promptEmailIfNeeded(args.email)
+  if (!email) {
+    console.error('Need --email (or interactive email)')
     process.exit(2)
   }
+
   const creds = loadCredentials()
   if (!creds) {
     console.error(
@@ -96,15 +161,27 @@ async function main() {
     process.exit(3)
   }
 
-  const loginRes = await fetch(`${args.base}/api/auth/login`, {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      Origin: 'http://127.0.0.1:5174',
-    },
-    body: JSON.stringify({ email: args.email, password: args.password }),
-  })
+  let password = await promptHidden('Password: ')
+  if (!password) {
+    console.error('Password is required')
+    process.exit(2)
+  }
+
+  let loginRes
+  try {
+    loginRes = await fetch(`${args.base}/api/auth/login`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Origin: 'http://127.0.0.1:5174',
+      },
+      body: JSON.stringify({ email, password }),
+    })
+  } finally {
+    password = ''
+  }
+
   const cookie = loginRes.headers.get('set-cookie')?.split(';')[0]
   if (!loginRes.ok || !cookie) {
     console.error(`login failed status=${loginRes.status}`)
@@ -140,6 +217,7 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : 'failed')
+  const message = error instanceof Error ? error.message : 'failed'
+  console.error(message.includes('password') ? 'failed' : message)
   process.exit(1)
 })

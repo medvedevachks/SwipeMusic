@@ -698,6 +698,41 @@ test('logout during account/status blocks SQLite write', async () => {
   assert.equal(status.body.connected, false)
 })
 
+test('PUT session logout mid-verify blocks SQLite write', async () => {
+  const email = `ya-put-logout-mid-${Date.now()}@example.com`
+  const registered = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      firstName: 'Put',
+      lastName: 'Mid',
+      email,
+      password,
+    },
+  })
+  assert.equal(registered.status, 201)
+  const cookie = registered.cookie!.split(';')[0]!
+  musicMode = 'ok'
+  onAccountStatus = async () => {
+    await api('/api/auth/logout', { method: 'POST', cookie })
+  }
+  const result = await api('/api/me/providers/yandex/session', {
+    method: 'PUT',
+    cookie,
+    body: { accessToken: 'access-from-put' },
+  })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.error, 'SESSION_MISMATCH')
+
+  const login2 = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  })
+  assert.equal(login2.status, 200)
+  const cookie2 = login2.cookie!.split(';')[0]!
+  const status = await api('/api/me/providers/yandex/status', { cookie: cookie2 })
+  assert.equal(status.body.connected, false)
+})
+
 test('device token rejects after logout/login (new Swipe sessionId)', async () => {
   clearDeviceCodeBindingsForTests()
   const email = `ya-session-recheck-${Date.now()}@example.com`
