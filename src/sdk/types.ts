@@ -134,6 +134,14 @@ export type ProviderStatusDetail = {
   value: string
 }
 
+/** Device Flow UI: крупный user_code, таймер, статус ожидания. */
+export type ProviderDeviceAuthView = {
+  userCode: string
+  verificationUrl: string
+  expiresAt: number
+  statusMessage: string
+}
+
 /**
  * Полный снимок состояния для /sources.
  * Все тексты и кнопки задаёт провайдер.
@@ -146,6 +154,7 @@ export type ProviderStatusDescriptor = {
   actions: ProviderStatusAction[]
   setup?: ProviderSetupDescriptor
   details?: ProviderStatusDetail[]
+  deviceAuth?: ProviderDeviceAuthView
 }
 
 /** Статусы, при которых источник считается подключённым. */
