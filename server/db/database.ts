@@ -253,6 +253,16 @@ CREATE TABLE IF NOT EXISTS user_provider_connections (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS user_provider_oauth_apps (
+  user_id TEXT NOT NULL,
+  provider_id TEXT NOT NULL,
+  encrypted_credentials TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, provider_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS user_playback_events (
   user_id TEXT NOT NULL,
   event_id TEXT NOT NULL,

@@ -2,6 +2,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AppConfig } from '../config/env.ts'
 import {
+  createYandexOauthAppService,
+  parseYandexOauthAppBody,
+} from '../providers/yandexOauthApp.ts'
+import {
   createYandexSessionService,
   parseYandexSessionBody,
   type YandexUpstream,
@@ -55,10 +59,14 @@ export async function handleYandexProviderRequest(
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   const path = url.pathname
   const method = req.method ?? 'GET'
-  if (
-    path !== '/api/me/providers/yandex/status' &&
-    path !== '/api/me/providers/yandex/session'
-  ) {
+  const allowed = new Set([
+    '/api/me/providers/yandex/status',
+    '/api/me/providers/yandex/session',
+    '/api/me/providers/yandex/oauth-app',
+    '/api/me/providers/yandex/device/code',
+    '/api/me/providers/yandex/device/token',
+  ])
+  if (!allowed.has(path)) {
     sendJson(res, 404, { error: 'NOT_FOUND' })
     return
   }
@@ -72,9 +80,116 @@ export async function handleYandexProviderRequest(
     return
   }
   const service = createYandexSessionService(context.db, key)
+  const oauthApp = createYandexOauthAppService(context.db, key)
 
   if (method === 'GET' && path === '/api/me/providers/yandex/status') {
     sendJson(res, 200, service.status(userId))
+    return
+  }
+
+  if (method === 'GET' && path === '/api/me/providers/yandex/oauth-app') {
+    sendJson(res, 200, oauthApp.status(userId))
+    return
+  }
+
+  if (method === 'PUT' && path === '/api/me/providers/yandex/oauth-app') {
+    let body: unknown
+    try {
+      body = await readJsonBody(req)
+    } catch {
+      sendJson(res, 400, { error: 'VALIDATION', fields: { body: 'Некорректный JSON' } })
+      return
+    }
+    const existing = oauthApp.credentials(userId)
+    const parsed = parseYandexOauthAppBody(body, existing)
+    if (!parsed.ok) {
+      sendJson(res, 400, { error: 'VALIDATION', fields: parsed.fields })
+      return
+    }
+    sendJson(res, 200, oauthApp.save(userId, parsed.value))
+    return
+  }
+
+  if (method === 'DELETE' && path === '/api/me/providers/yandex/oauth-app') {
+    sendJson(res, 200, oauthApp.clear(userId))
+    return
+  }
+
+  if (method === 'POST' && path === '/api/me/providers/yandex/device/code') {
+    const result = await oauthApp.requestDeviceCode(userId, upstreamOf(context))
+    if (!result.ok) {
+      if (result.error === 'OAUTH_APP_REQUIRED') {
+        sendJson(res, 400, {
+          error: 'OAUTH_APP_REQUIRED',
+          message: 'Укажите client_id в настройках',
+        })
+        return
+      }
+      sendJson(res, 502, { error: result.error })
+      return
+    }
+    // device_code нужен клиенту для poll; secret на клиент не уходит.
+    sendJson(res, 200, result.value)
+    return
+  }
+
+  if (method === 'POST' && path === '/api/me/providers/yandex/device/token') {
+    let body: unknown
+    try {
+      body = await readJsonBody(req)
+    } catch {
+      sendJson(res, 400, { error: 'VALIDATION', fields: { body: 'Некорректный JSON' } })
+      return
+    }
+    const deviceCode =
+      body &&
+      typeof body === 'object' &&
+      typeof (body as { deviceCode?: unknown }).deviceCode === 'string'
+        ? (body as { deviceCode: string }).deviceCode
+        : ''
+    const result = await oauthApp.pollDeviceToken(
+      userId,
+      deviceCode,
+      upstreamOf(context),
+    )
+    if (!result.ok) {
+      if (result.error === 'OAUTH_APP_REQUIRED') {
+        sendJson(res, 400, {
+          error: 'OAUTH_APP_REQUIRED',
+          message: 'Укажите client_id в настройках',
+        })
+        return
+      }
+      if (result.error === 'VALIDATION') {
+        sendJson(res, 400, { error: 'VALIDATION', fields: { deviceCode: 'Нужен deviceCode' } })
+        return
+      }
+      if (
+        result.error === 'authorization_pending' ||
+        result.error === 'slow_down' ||
+        result.error === 'access_denied' ||
+        result.error === 'expired_token'
+      ) {
+        sendJson(res, 400, {
+          error: result.error,
+          ...(result.description ? { description: result.description } : {}),
+        })
+        return
+      }
+      sendJson(res, 502, {
+        error: 'UPSTREAM',
+        ...(result.description ? { description: result.description } : {}),
+      })
+      return
+    }
+    sendJson(res, 200, {
+      accessToken: result.value.accessToken,
+      ...(result.value.refreshToken
+        ? { refreshToken: result.value.refreshToken }
+        : {}),
+      ...(result.value.expiresIn != null ? { expiresIn: result.value.expiresIn } : {}),
+      ...(result.value.tokenType ? { tokenType: result.value.tokenType } : {}),
+    })
     return
   }
 

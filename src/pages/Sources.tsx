@@ -1,9 +1,11 @@
+import { useState } from 'react'
 import { LocalMusicPanel } from '../components/LocalMusicPanel'
 import { ProviderAuthPanel } from '../components/ProviderAuthPanel'
 import { ProviderSupportBadge } from '../components/ProviderSupportBadge'
 import { DevMediaSessionPanel } from '../components/DevMediaSessionPanel'
 import { DevPlaybackPanel } from '../components/DevPlaybackPanel'
 import { DevYandexLogPanel } from '../components/DevYandexLogPanel'
+import { YandexOauthAppSettings } from '../components/YandexOauthAppSettings'
 import {
   disablePlugin,
   enablePlugin,
@@ -28,6 +30,7 @@ function capabilityLabels(sourceId: string): string[] {
 
 export default function Sources() {
   bootstrapMusicSources()
+  const [yandexCredEpoch, setYandexCredEpoch] = useState(0)
 
   const allSources = useSourceManagerStore((state) => state.sources)
   const sources = allSources.filter((source) => !isDemoSourceId(source.id))
@@ -67,11 +70,18 @@ export default function Sources() {
       {import.meta.env.DEV ? <DevYandexLogPanel /> : null}
 
       {authPlugins.map((source) => (
-        <ProviderAuthPanel
-          key={source.id}
-          pluginId={source.id}
-          name={source.name}
-        />
+        <div key={source.id} className="space-y-3">
+          {source.id === 'yandex-music' ? (
+            <YandexOauthAppSettings
+              onChanged={() => setYandexCredEpoch((value) => value + 1)}
+            />
+          ) : null}
+          <ProviderAuthPanel
+            key={`${source.id}-${source.id === 'yandex-music' ? yandexCredEpoch : 0}`}
+            pluginId={source.id}
+            name={source.name}
+          />
+        </div>
       ))}
 
       <div className="flex flex-wrap gap-2">
