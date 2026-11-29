@@ -137,7 +137,15 @@ export async function handleYandexProviderRequest(
         })
         return
       }
-      sendJson(res, 502, { error: result.error })
+      sendJson(res, 502, {
+        error: result.error,
+        ...('upstreamStatus' in result && typeof result.upstreamStatus === 'number'
+          ? { upstreamStatus: result.upstreamStatus }
+          : {}),
+        ...('upstreamError' in result && typeof result.upstreamError === 'string'
+          ? { upstreamError: result.upstreamError }
+          : {}),
+      })
       return
     }
     // device_code нужен клиенту для poll; secret на клиент не уходит.
@@ -206,16 +214,7 @@ export async function handleYandexProviderRequest(
       })
       return
     }
-    // После upstream: исходная Swipe-сессия ещё должна быть той же.
-    if (!sessionStillMatches(req, context, session)) {
-      consumeDeviceCodeBinding(deviceCode)
-      sendJson(res, 409, {
-        error: 'SESSION_MISMATCH',
-        description: 'Сессия Swipe Music сменилась во время OAuth',
-      })
-      return
-    }
-    // Непосредственно перед записью — повторная проверка.
+    // После OAuth upstream — до verify; критическая проверка — внутри save после account/status.
     if (!sessionStillMatches(req, context, session)) {
       consumeDeviceCodeBinding(deviceCode)
       sendJson(res, 409, {
@@ -237,10 +236,20 @@ export async function handleYandexProviderRequest(
         ...(result.value.tokenType ? { tokenType: result.value.tokenType } : {}),
       },
       upstreamOf(context),
+      {
+        beforeWrite: () => sessionStillMatches(req, context, session),
+      },
     )
     // Consume только после попытки save проверенного токена (успех или окончательный отказ).
     consumeDeviceCodeBinding(deviceCode)
     if (!saved.ok) {
+      if (saved.reason === 'SESSION_MISMATCH') {
+        sendJson(res, 409, {
+          error: 'SESSION_MISMATCH',
+          description: 'Сессия Swipe Music сменилась во время OAuth',
+        })
+        return
+      }
       sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
       return
     }

@@ -13,6 +13,25 @@ const TOKEN_URL = 'https://oauth.yandex.ru/token'
 const DEFAULT_VERIFY_URL = 'https://oauth.yandex.ru/device'
 const MAX_OAUTH_BODY = 16_384
 
+/** Безопасный код ошибки Яндекса — без секретов и произвольного текста. */
+export function sanitizeYandexOauthErrorCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  const trimmed = value.trim()
+  if (!/^[a-z0-9_.-]{1,64}$/i.test(trimmed)) {
+    return undefined
+  }
+  return trimmed
+}
+
+export type YandexUpstreamFailure = {
+  ok: false
+  error: 'UPSTREAM'
+  upstreamStatus?: number
+  upstreamError?: string
+}
+
 /**
  * Привязка device_code → конкретная Swipe auth-сессия.
  * In-memory: после рестарта backend — fail closed (UNKNOWN_DEVICE_CODE).
@@ -265,7 +284,8 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
             expiresIn: number
           }
         }
-      | { ok: false; error: 'OAUTH_APP_REQUIRED' | 'UPSTREAM' | 'UPSTREAM_TIMEOUT' }
+      | { ok: false; error: 'OAUTH_APP_REQUIRED' | 'UPSTREAM_TIMEOUT' }
+      | YandexUpstreamFailure
     > {
       const credentials = readCredentials(userId)
       if (!credentials) {
@@ -289,16 +309,34 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           body,
         })
         const text = await readTextLimited(response, MAX_OAUTH_BODY)
-        if (!response.ok || !text) {
-          return { ok: false, error: 'UPSTREAM' }
+        let data: Record<string, unknown> = {}
+        if (text) {
+          try {
+            data = JSON.parse(text) as Record<string, unknown>
+          } catch {
+            data = {}
+          }
         }
-        const data = JSON.parse(text) as Record<string, unknown>
+        const upstreamError = sanitizeYandexOauthErrorCode(data.error)
+        if (!response.ok || !text) {
+          return {
+            ok: false,
+            error: 'UPSTREAM',
+            upstreamStatus: response.status,
+            ...(upstreamError ? { upstreamError } : {}),
+          }
+        }
         if (
           typeof data.device_code !== 'string' ||
           typeof data.user_code !== 'string' ||
           typeof data.expires_in !== 'number'
         ) {
-          return { ok: false, error: 'UPSTREAM' }
+          return {
+            ok: false,
+            error: 'UPSTREAM',
+            upstreamStatus: response.status,
+            ...(upstreamError ? { upstreamError } : {}),
+          }
         }
         bindDeviceCodeForSession({
           deviceCode: data.device_code,

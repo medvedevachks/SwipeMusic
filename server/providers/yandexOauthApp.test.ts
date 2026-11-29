@@ -38,6 +38,9 @@ let musicMode: 'ok' | 'unauthorized' | 'unauthorized-then-ok' = 'ok'
 let musicUnauthorizedHits = 0
 let lastDeviceCode = 'device-xyz'
 let deviceCodeSeq = 0
+let deviceCodeMode: 'ok' | 'invalid_client' = 'ok'
+/** Вызывается внутри account/status (после OAuth, до записи в SQLite). */
+let onAccountStatus: (() => Promise<void>) | null = null
 
 const yandexUpstream: YandexUpstream = async (url, init) => {
   const body =
@@ -50,6 +53,12 @@ const yandexUpstream: YandexUpstream = async (url, init) => {
   if (url.includes('/device/code')) {
     assert.equal(body.includes('client_secret'), false)
     assert.match(body, /client_id=app-client/)
+    if (deviceCodeMode === 'invalid_client') {
+      return new Response(JSON.stringify({ error: 'invalid_client' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
     deviceCodeSeq += 1
     lastDeviceCode = `device-${deviceCodeSeq}`
     return new Response(
@@ -64,6 +73,11 @@ const yandexUpstream: YandexUpstream = async (url, init) => {
     )
   }
   if (url.includes('api.music.yandex.net') || url.includes('/account/status')) {
+    if (onAccountStatus) {
+      const hook = onAccountStatus
+      onAccountStatus = null
+      await hook()
+    }
     if (musicMode === 'unauthorized') {
       return new Response(JSON.stringify({ error: 'unauthorized' }), {
         status: 401,
@@ -614,6 +628,74 @@ test('device code stays locked until save; second poll cannot exchange again', a
       retry.body.error === 'DEVICE_CODE_REUSED',
   )
   assert.equal(calls.some((item) => item.url.includes('/token')), false)
+})
+
+test('device/code UPSTREAM returns safe yandex status and error code', async () => {
+  clearDeviceCodeBindingsForTests()
+  const cookie = await sessionCookie()
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  deviceCodeMode = 'invalid_client'
+  const failed = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  deviceCodeMode = 'ok'
+  assert.equal(failed.status, 502)
+  assert.equal(failed.body.error, 'UPSTREAM')
+  assert.equal(failed.body.upstreamStatus, 401)
+  assert.equal(failed.body.upstreamError, 'invalid_client')
+  assert.equal(failed.text.includes('app-secret'), false)
+  assert.equal(failed.text.includes('client_secret'), false)
+})
+
+test('logout during account/status blocks SQLite write', async () => {
+  clearDeviceCodeBindingsForTests()
+  const email = `ya-logout-mid-verify-${Date.now()}@example.com`
+  const registered = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      firstName: 'Mid',
+      lastName: 'Verify',
+      email,
+      password,
+    },
+  })
+  assert.equal(registered.status, 201)
+  const cookie = registered.cookie!.split(';')[0]!
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  tokenMode = 'success'
+  musicMode = 'ok'
+  onAccountStatus = async () => {
+    await api('/api/auth/logout', { method: 'POST', cookie })
+  }
+  const result = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(result.status, 409)
+  assert.equal(result.body.error, 'SESSION_MISMATCH')
+
+  const login2 = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  })
+  assert.equal(login2.status, 200)
+  const cookie2 = login2.cookie!.split(';')[0]!
+  const status = await api('/api/me/providers/yandex/status', { cookie: cookie2 })
+  assert.equal(status.body.connected, false)
 })
 
 test('device token rejects after logout/login (new Swipe sessionId)', async () => {

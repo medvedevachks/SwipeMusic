@@ -255,15 +255,7 @@ async function handleLegacyDeviceToken(
       return
     }
 
-    // После upstream и перед записью — та же Swipe-сессия.
-    if (!sessionStillMatches(req, context, session)) {
-      consumeDeviceCodeBinding(code)
-      sendJson(res, 409, {
-        error: 'SESSION_MISMATCH',
-        description: 'Сессия Swipe Music сменилась во время OAuth',
-      })
-      return
-    }
+    // После OAuth upstream — до verify; критическая проверка — внутри save после account/status.
     if (!sessionStillMatches(req, context, session)) {
       consumeDeviceCodeBinding(code)
       sendJson(res, 409, {
@@ -295,9 +287,19 @@ async function handleLegacyDeviceToken(
           : {}),
       },
       musicUpstream(context),
+      {
+        beforeWrite: () => sessionStillMatches(req, context, session),
+      },
     )
     consumeDeviceCodeBinding(code)
     if (!saved.ok) {
+      if (saved.reason === 'SESSION_MISMATCH') {
+        sendJson(res, 409, {
+          error: 'SESSION_MISMATCH',
+          description: 'Сессия Swipe Music сменилась во время OAuth',
+        })
+        return
+      }
       sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
       return
     }

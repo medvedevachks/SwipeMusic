@@ -91,6 +91,15 @@ export async function verifyYandexAccessToken(
   }
 }
 
+/** Опции save: beforeWrite вызывается после account/status и сразу перед SQLite. */
+export type YandexSaveOptions = {
+  beforeWrite?: () => boolean
+}
+
+export type YandexSaveResult =
+  | { ok: true; status: YandexPublicStatus }
+  | { ok: false; reason: 'VERIFY_FAILED' | 'SESSION_MISMATCH' }
+
 function readProfile(payload: unknown): Pick<StoredProviderSession, 'displayName' | 'hasPlus' | 'uid'> {
   const root =
     payload && typeof payload === 'object' && 'result' in payload
@@ -139,10 +148,15 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
       userId: string,
       input: YandexSessionInput,
       upstream: YandexUpstream,
-    ): Promise<{ ok: true; status: YandexPublicStatus } | { ok: false }> {
+      options?: YandexSaveOptions,
+    ): Promise<YandexSaveResult> {
       const verified = await verifyYandexAccessToken(input.accessToken, upstream)
       if (!verified.ok) {
-        return { ok: false }
+        return { ok: false, reason: 'VERIFY_FAILED' }
+      }
+      // После async account/status — ещё раз исходная Swipe-сессия перед записью.
+      if (options?.beforeWrite && !options.beforeWrite()) {
+        return { ok: false, reason: 'SESSION_MISMATCH' }
       }
       const stored: StoredProviderSession = {
         accessToken: input.accessToken,
