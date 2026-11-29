@@ -91,6 +91,9 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private syncing = false
   private connected = false
   private pendingDevice: YandexDeviceCode | null = null
+  private pendingDeviceExpiresAt: number | null = null
+  private pendingDeviceStatus = 'Ожидаем подтверждения…'
+  private oauthAppConfigured: boolean | null = null
   private authAbort: AbortController | null = null
   private bindGeneration = 0
   private unsubscribeAuth: (() => void) | null = null
@@ -314,15 +317,58 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private async beginLogin(): Promise<void> {
     this.authAbort?.abort()
     this.authAbort = new AbortController()
+    this.pendingDevice = null
+    this.pendingDeviceExpiresAt = null
+    this.pendingDeviceStatus = 'Запрашиваем код…'
     pushYandexDevLog({ stage: 'auth', message: 'login started (device flow)' })
 
     try {
+      const { readYandexOauthApp } = await import('./oauthAppClient')
+      try {
+        const app = await readYandexOauthApp()
+        this.oauthAppConfigured = app.configured
+        if (!app.configured) {
+          throw Object.assign(new Error('Укажите client_id в настройках'), {
+            code: 'oauth_app_required' as const,
+          })
+        }
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          (error as { code?: string }).code === 'oauth_app_required'
+        ) {
+          throw error
+        }
+        // Если статус oauth-app не прочитать — device/code вернёт OAUTH_APP_REQUIRED.
+      }
+
       const session = await runYandexDeviceAuth({
         signal: this.authAbort.signal,
         onCode: (code) => {
           this.pendingDevice = code
+          this.pendingDeviceExpiresAt = Date.now() + code.expiresIn * 1000
+          this.pendingDeviceStatus = 'Ожидаем подтверждения…'
           void navigator.clipboard.writeText(code.userCode).catch(() => undefined)
-          window.open(code.verificationUrl, '_blank', 'noopener,noreferrer')
+        },
+        onStatus: (event) => {
+          this.pendingDeviceStatus = event.message
+          if (event.expiresAt) {
+            this.pendingDeviceExpiresAt = event.expiresAt
+          }
+          if (event.userCode && this.pendingDevice) {
+            this.pendingDevice = {
+              ...this.pendingDevice,
+              userCode: event.userCode,
+              verificationUrl:
+                event.verificationUrl ?? this.pendingDevice.verificationUrl,
+            }
+          }
+        },
+        openBrowser: (url) => {
+          const opened = window.open(url, '_blank', 'noopener,noreferrer')
+          if (!opened) {
+            void navigator.clipboard.writeText(url).catch(() => undefined)
+          }
         },
       })
 
@@ -330,6 +376,8 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         saveYandexConnection(value),
       )
       this.pendingDevice = null
+      this.pendingDeviceExpiresAt = null
+      this.pendingDeviceStatus = 'Подключено'
       this.connected = true
       const userId = useAuthStore.getState().user?.id ?? null
       if (userId) {
@@ -356,6 +404,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       platformEventBus.emit('SourceAuthenticated', { sourceId: SOURCE_ID })
     } catch (error) {
       this.pendingDevice = null
+      this.pendingDeviceExpiresAt = null
       throw error
     }
   }
@@ -363,6 +412,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private async logout(): Promise<void> {
     this.authAbort?.abort()
     this.pendingDevice = null
+    this.pendingDeviceExpiresAt = null
     this.connected = false
     await disconnectYandexAccount({
       deleteRemote: () => deleteYandexConnection(),
@@ -380,36 +430,62 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       return {
         status: 'syncing',
         title,
-        description: `Подтвердите вход: код ${this.pendingDevice.userCode}`,
+        description: this.pendingDeviceStatus,
         severity: 'info',
-        actions: [{ id: 'logout', label: 'Cancel', variant: 'danger' }],
+        actions: [{ id: 'logout', label: 'Отмена', variant: 'danger' }],
         details: [
           { label: 'Code', value: this.pendingDevice.userCode },
           { label: 'URL', value: this.pendingDevice.verificationUrl },
         ],
+        deviceAuth: {
+          userCode: this.pendingDevice.userCode,
+          verificationUrl: this.pendingDevice.verificationUrl,
+          expiresAt: this.pendingDeviceExpiresAt ?? Date.now(),
+          statusMessage: this.pendingDeviceStatus,
+        },
       }
     }
 
     await this.bindAccount()
 
     if (!this.isAvailable()) {
+      if (this.oauthAppConfigured === null) {
+        try {
+          const { readYandexOauthApp } = await import('./oauthAppClient')
+          this.oauthAppConfigured = (await readYandexOauthApp()).configured
+        } catch {
+          this.oauthAppConfigured = null
+        }
+      }
+      const needsApp = this.oauthAppConfigured === false
       return {
         status: 'disconnected',
         title,
-        description:
-          'Войдите через OAuth Device Flow (experimental internal API).',
-        severity: 'neutral',
-        actions: [{ id: 'login', label: 'Connect', variant: 'primary' }],
+        description: needsApp
+          ? 'Укажите client_id в настройках'
+          : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
+        severity: needsApp ? 'warning' : 'neutral',
+        actions: [
+          {
+            id: 'login',
+            label: 'Подключить',
+            variant: 'primary',
+            disabled: needsApp,
+            hint: needsApp
+              ? 'Сначала сохраните client_id и client_secret ниже'
+              : undefined,
+          },
+        ],
         setup: {
-          title: 'Experimental provider',
+          title: 'Yandex OAuth Device Flow',
           description:
-            'Используется внутренний API Яндекс Музыки. После Connect откроется страница Яндекса — введите код устройства.',
+            'client_id и client_secret хранятся в защищённой БД вашего аккаунта Swipe Music. Секрет не попадает в браузер при опросе токена.',
           steps: [
-            { title: 'Нажмите Connect' },
+            { title: 'Сохраните client_id и client_secret' },
+            { title: 'Нажмите «Подключить»' },
             {
-              title: 'Откройте verification URL и введите код',
+              title: 'Откройте ссылку Яндекса, введите код и подтвердите доступ',
             },
-            { title: 'Дождитесь завершения входа в приложении' },
           ],
         },
       }
@@ -438,7 +514,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
           label: 'Синхронизировать библиотеку',
           variant: 'secondary',
         },
-        { id: 'logout', label: 'Disconnect', variant: 'danger' },
+        { id: 'logout', label: 'Отключить', variant: 'danger' },
       ],
       details: [
         {

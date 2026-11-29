@@ -26,6 +26,7 @@ export type {
   ProviderStatusActionId,
   ProviderStatusAction,
   ProviderStatusDetail,
+  ProviderDeviceAuthView,
   ProviderStatusDescriptor,
   Downloader,
 } from './types'

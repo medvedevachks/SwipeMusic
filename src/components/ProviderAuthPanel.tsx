@@ -12,6 +12,7 @@ import {
 import { getPlayerManager } from '../services/audioPlayer'
 import { sourceManager } from '../sources'
 import { ProviderSupportBadge } from './ProviderSupportBadge'
+import type { ProviderDeviceAuthView } from '../sdk/types'
 import {
   isProviderActionLocked,
   watchLoginStatus,
@@ -21,6 +22,70 @@ type ProviderAuthPanelProps = {
   pluginId: string
   /** Fallback title, если дескриптор ещё не загружен. */
   name: string
+}
+
+function DeviceAuthPanel({ deviceAuth }: { deviceAuth: ProviderDeviceAuthView }) {
+  const [remainingSec, setRemainingSec] = useState(() =>
+    Math.max(0, Math.ceil((deviceAuth.expiresAt - Date.now()) / 1000)),
+  )
+
+  useEffect(() => {
+    const tick = () => {
+      setRemainingSec(
+        Math.max(0, Math.ceil((deviceAuth.expiresAt - Date.now()) / 1000)),
+      )
+    }
+    tick()
+    const id = window.setInterval(tick, 1000)
+    return () => window.clearInterval(id)
+  }, [deviceAuth.expiresAt])
+
+  const minutes = Math.floor(remainingSec / 60)
+  const seconds = String(remainingSec % 60).padStart(2, '0')
+
+  return (
+    <div
+      className="space-y-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4"
+      data-testid="provider-device-auth"
+    >
+      <p className="text-sm text-[var(--color-muted)]">
+        Откройте ссылку, введите код и подтвердите доступ
+      </p>
+      <p
+        className="font-display text-center text-3xl font-semibold tracking-[0.2em] text-[var(--color-fg)]"
+        data-testid="provider-device-user-code"
+      >
+        {deviceAuth.userCode}
+      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <a
+          href={deviceAuth.verificationUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="font-medium text-[var(--color-accent)] underline-offset-2 hover:underline"
+        >
+          {deviceAuth.verificationUrl}
+        </a>
+        <button
+          type="button"
+          className="rounded-lg border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
+          onClick={() => {
+            void navigator.clipboard
+              .writeText(deviceAuth.verificationUrl)
+              .catch(() => undefined)
+          }}
+        >
+          Копировать ссылку
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--color-muted)]">
+        <span data-testid="provider-device-status">{deviceAuth.statusMessage}</span>
+        <span data-testid="provider-device-timer">
+          Осталось {minutes}:{seconds}
+        </span>
+      </div>
+    </div>
+  )
 }
 
 type PanelState = {
@@ -352,7 +417,9 @@ export function ProviderAuthPanel({ pluginId, name }: ProviderAuthPanelProps) {
         </div>
       ) : null}
 
-      {descriptor.details && descriptor.details.length > 0 ? (
+      {descriptor.deviceAuth ? (
+        <DeviceAuthPanel deviceAuth={descriptor.deviceAuth} />
+      ) : descriptor.details && descriptor.details.length > 0 ? (
         <ul className="space-y-1 text-xs text-[var(--color-muted)]">
           {descriptor.details.map((detail) => (
             <li key={detail.label}>
