@@ -14,10 +14,20 @@ const DEFAULT_VERIFY_URL = 'https://oauth.yandex.ru/device'
 const MAX_OAUTH_BODY = 16_384
 
 /**
- * Привязка device_code → Swipe userId на время Device Flow.
- * На уровне модуля: createYandexOauthAppService создаётся на каждый HTTP-запрос.
+ * Привязка device_code → конкретная Swipe auth-сессия.
+ * In-memory: после рестарта backend — fail closed (UNKNOWN_DEVICE_CODE).
  */
-const deviceCodeOwners = new Map<string, { userId: string; expiresAt: number }>()
+type DeviceCodeBinding = {
+  userId: string
+  sessionId: string
+  expiresAt: number
+  /** Уже успешно обменян — повторный poll без upstream. */
+  consumed: boolean
+  /** Идёт обмен токена — защита от гонки двух success. */
+  finalizing: boolean
+}
+
+const deviceCodeOwners = new Map<string, DeviceCodeBinding>()
 
 function pruneDeviceOwners(now = Date.now()): void {
   for (const [code, meta] of deviceCodeOwners) {
@@ -25,6 +35,99 @@ function pruneDeviceOwners(now = Date.now()): void {
       deviceCodeOwners.delete(code)
     }
   }
+}
+
+/** Только для тестов. */
+export function clearDeviceCodeBindingsForTests(): void {
+  deviceCodeOwners.clear()
+}
+
+export function consumeDeviceCodeBinding(deviceCode: string): void {
+  deviceCodeOwners.delete(deviceCode)
+}
+
+export function bindDeviceCodeForSession(input: {
+  deviceCode: string
+  userId: string
+  sessionId: string
+  expiresInSec: number
+}): void {
+  pruneDeviceOwners()
+  deviceCodeOwners.set(input.deviceCode, {
+    userId: input.userId,
+    sessionId: input.sessionId,
+    expiresAt: Date.now() + Math.max(1, input.expiresInSec) * 1000,
+    consumed: false,
+    finalizing: false,
+  })
+}
+
+function authorizeDevicePoll(
+  deviceCode: string,
+  userId: string,
+  sessionId: string,
+):
+  | { ok: true; binding: DeviceCodeBinding }
+  | {
+      ok: false
+      error: 'UNKNOWN_DEVICE_CODE' | 'SESSION_MISMATCH' | 'DEVICE_CODE_REUSED'
+    } {
+  pruneDeviceOwners()
+  const binding = deviceCodeOwners.get(deviceCode)
+  if (!binding) {
+    return { ok: false, error: 'UNKNOWN_DEVICE_CODE' }
+  }
+  if (binding.userId !== userId || binding.sessionId !== sessionId) {
+    return { ok: false, error: 'SESSION_MISMATCH' }
+  }
+  if (binding.consumed) {
+    return { ok: false, error: 'DEVICE_CODE_REUSED' }
+  }
+  return { ok: true, binding }
+}
+
+/** Gate для legacy /api/yandex-oauth/token — без upstream при fail-closed. */
+export function authorizeLegacyDeviceCode(
+  deviceCode: string,
+  userId: string,
+  sessionId: string,
+):
+  | { ok: true }
+  | {
+      ok: false
+      status: number
+      error: 'UNKNOWN_DEVICE_CODE' | 'SESSION_MISMATCH' | 'DEVICE_CODE_REUSED'
+      description: string
+    } {
+  const auth = authorizeDevicePoll(deviceCode, userId, sessionId)
+  if (auth.ok) {
+    return { ok: true }
+  }
+  return {
+    ok: false,
+    status: auth.error === 'SESSION_MISMATCH' ? 409 : 400,
+    error: auth.error,
+    description:
+      auth.error === 'UNKNOWN_DEVICE_CODE'
+        ? 'Код устарел или сервер перезапущен — начните подключение заново'
+        : auth.error === 'DEVICE_CODE_REUSED'
+          ? 'Код уже использован'
+          : 'OAuth-попытка привязана к другой сессии Swipe Music',
+  }
+}
+
+function completeDeviceFinalize(deviceCode: string, ok: boolean): void {
+  const binding = deviceCodeOwners.get(deviceCode)
+  if (!binding) {
+    return
+  }
+  if (ok) {
+    binding.consumed = true
+    binding.finalizing = false
+    deviceCodeOwners.delete(deviceCode)
+    return
+  }
+  binding.finalizing = false
 }
 
 export type YandexOauthAppInput = {
@@ -106,6 +209,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
 
     async requestDeviceCode(
       userId: string,
+      sessionId: string,
       upstream: YandexUpstream,
     ): Promise<
       | {
@@ -153,10 +257,11 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
         ) {
           return { ok: false, error: 'UPSTREAM' }
         }
-        pruneDeviceOwners()
-        deviceCodeOwners.set(data.device_code, {
+        bindDeviceCodeForSession({
+          deviceCode: data.device_code,
           userId,
-          expiresAt: Date.now() + Math.max(1, data.expires_in) * 1000,
+          sessionId,
+          expiresInSec: data.expires_in,
         })
         return {
           ok: true,
@@ -181,6 +286,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
 
     async pollDeviceToken(
       userId: string,
+      sessionId: string,
       deviceCode: string,
       upstream: YandexUpstream,
     ): Promise<
@@ -198,7 +304,9 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           error:
             | 'OAUTH_APP_REQUIRED'
             | 'VALIDATION'
+            | 'UNKNOWN_DEVICE_CODE'
             | 'SESSION_MISMATCH'
+            | 'DEVICE_CODE_REUSED'
             | 'authorization_pending'
             | 'slow_down'
             | 'access_denied'
@@ -210,19 +318,32 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
       if (!deviceCode.trim()) {
         return { ok: false, error: 'VALIDATION' }
       }
-      pruneDeviceOwners()
-      const owner = deviceCodeOwners.get(deviceCode)
-      if (owner && owner.userId !== userId) {
+      const auth = authorizeDevicePoll(deviceCode, userId, sessionId)
+      if (!auth.ok) {
         return {
           ok: false,
-          error: 'SESSION_MISMATCH',
-          description: 'OAuth-попытка привязана к другой сессии Swipe Music',
+          error: auth.error,
+          description:
+            auth.error === 'UNKNOWN_DEVICE_CODE'
+              ? 'Код устарел или сервер перезапущен — начните подключение заново'
+              : auth.error === 'DEVICE_CODE_REUSED'
+                ? 'Код уже использован'
+                : 'OAuth-попытка привязана к другой сессии Swipe Music',
+        }
+      }
+      if (auth.binding.finalizing) {
+        return {
+          ok: false,
+          error: 'DEVICE_CODE_REUSED',
+          description: 'Код уже обменивается',
         }
       }
       const credentials = readCredentials(userId)
       if (!credentials) {
         return { ok: false, error: 'OAUTH_APP_REQUIRED' }
       }
+      // Lock на время upstream: параллельный poll не уйдёт в Яндекс повторно.
+      auth.binding.finalizing = true
       const body = new URLSearchParams({
         grant_type: 'device_code',
         code: deviceCode,
@@ -240,6 +361,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
         })
         const text = await readTextLimited(response, MAX_OAUTH_BODY)
         if (!text) {
+          completeDeviceFinalize(deviceCode, false)
           return { ok: false, error: 'UPSTREAM' }
         }
         const data = JSON.parse(text) as Record<string, unknown>
@@ -247,10 +369,23 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           typeof data.error === 'string' ? data.error : null
         if (
           oauthError === 'authorization_pending' ||
-          oauthError === 'slow_down' ||
+          oauthError === 'slow_down'
+        ) {
+          completeDeviceFinalize(deviceCode, false)
+          return {
+            ok: false,
+            error: oauthError,
+            description:
+              typeof data.error_description === 'string'
+                ? data.error_description
+                : undefined,
+          }
+        }
+        if (
           oauthError === 'access_denied' ||
           oauthError === 'expired_token'
         ) {
+          completeDeviceFinalize(deviceCode, true)
           return {
             ok: false,
             error: oauthError,
@@ -265,6 +400,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           typeof data.access_token !== 'string' ||
           !data.access_token
         ) {
+          completeDeviceFinalize(deviceCode, false)
           return {
             ok: false,
             error: 'UPSTREAM',
@@ -276,7 +412,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
                   : undefined,
           }
         }
-        deviceCodeOwners.delete(deviceCode)
+        completeDeviceFinalize(deviceCode, true)
         return {
           ok: true,
           value: {
@@ -293,6 +429,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           },
         }
       } catch {
+        completeDeviceFinalize(deviceCode, false)
         return { ok: false, error: 'UPSTREAM' }
       }
     },

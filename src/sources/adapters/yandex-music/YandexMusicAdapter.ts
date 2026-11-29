@@ -94,7 +94,12 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private syncing = false
   private connected = false
   /** Временный сбой vs подтверждённый обрыв — чтобы не показывать ложный Connected. */
-  private authHealth: 'ok' | 'temporary' | 'expired' | 'revoked' = 'ok'
+  private authHealth:
+    | 'ok'
+    | 'temporary'
+    | 'reauth'
+    | 'expired'
+    | 'revoked' = 'ok'
   private pendingDevice: YandexDeviceCode | null = null
   private pendingDeviceExpiresAt: number | null = null
   private pendingDeviceStatus = 'Ожидаем подтверждения…'
@@ -477,6 +482,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     if (
       this.authHealth === 'expired' ||
       this.authHealth === 'revoked' ||
+      this.authHealth === 'reauth' ||
       !this.isAvailable()
     ) {
       if (this.oauthAppConfigured === null) {
@@ -489,14 +495,18 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       }
       const needsApp = this.oauthAppConfigured === false
       const reauth =
-        this.authHealth === 'expired' || this.authHealth === 'revoked'
+        this.authHealth === 'expired' ||
+        this.authHealth === 'revoked' ||
+        this.authHealth === 'reauth'
       return {
         status: reauth ? 'error' : 'disconnected',
         title,
         description: reauth
           ? this.authHealth === 'revoked'
             ? 'Доступ Яндекса отозван — подключите снова'
-            : 'Срок доступа истёк — подключите снова'
+            : this.authHealth === 'reauth'
+              ? 'Нужно подключить Яндекс снова (токен недействителен)'
+              : 'Срок доступа истёк — подключите снова'
           : needsApp
             ? 'Укажите client_id в настройках'
             : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
@@ -767,7 +777,15 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         return
       }
       this.connected = false
-      this.authHealth = 'expired'
+      this.authHealth = 'reauth'
+      this.clearMemory()
+      return
+    }
+    if (reason === 'REAUTH_REQUIRED') {
+      // Нет refresh ≠ отзыв: сессия на сервере может остаться, Connected не показываем.
+      this.connected = false
+      this.authHealth = 'reauth'
+      await this.storage.remove(SESSION_KEY)
       this.clearMemory()
       return
     }

@@ -165,12 +165,40 @@ test('music upstream body limit covers a real library response', () => {
 
 test('oauth deadline aborts a hung connection, a hung body, and an oversized body', async () => {
   const state: { signal?: AbortSignal } = {}
+  const deviceCodeJson = JSON.stringify({
+    device_code: 'device',
+    user_code: 'ABCD1234',
+    verification_url: 'https://oauth.yandex.ru/device',
+    interval: 5,
+    expires_in: 300,
+  })
+
+  async function bindDevice(
+    client: Awaited<ReturnType<typeof boot>>,
+  ): Promise<void> {
+    const issued = await client.request('/api/yandex-oauth/device/code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'client_id=music',
+    })
+    assert.equal(issued.status, 200)
+  }
+
   const hungConnect = await boot({
-    yandexOauthUpstream: (_url, init) => {
+    yandexOauthUpstream: (url, init) => {
+      if (String(url).includes('/device/code')) {
+        return Promise.resolve(
+          new Response(deviceCodeJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
       state.signal = init?.signal ?? undefined
       return new Promise(() => {})
     },
   })
+  await bindDevice(hungConnect)
   await expectTimeout(() =>
     hungConnect.request('/api/yandex-oauth/token', {
       method: 'POST',
@@ -181,11 +209,20 @@ test('oauth deadline aborts a hung connection, a hung body, and an oversized bod
   assert.equal(state.signal?.aborted, true)
 
   const hungBody = await boot({
-    yandexOauthUpstream: (_url, init) => {
+    yandexOauthUpstream: (url, init) => {
+      if (String(url).includes('/device/code')) {
+        return Promise.resolve(
+          new Response(deviceCodeJson, {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+      }
       state.signal = init?.signal ?? undefined
       return Promise.resolve(hangingBody('application/json'))
     },
   })
+  await bindDevice(hungBody)
   await expectTimeout(() =>
     hungBody.request('/api/yandex-oauth/token', {
       method: 'POST',
@@ -197,8 +234,17 @@ test('oauth deadline aborts a hung connection, a hung body, and an oversized bod
 
   const marker = 'OAUTH-OVERSIZE'
   const oversized = await boot({
-    yandexOauthUpstream: async () => oversizedBody(marker, 20_000, 'application/json'),
+    yandexOauthUpstream: async (url) => {
+      if (String(url).includes('/device/code')) {
+        return new Response(deviceCodeJson, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return oversizedBody(marker, 20_000, 'application/json')
+    },
   })
+  await bindDevice(oversized)
   const tooLarge = await oversized.request('/api/yandex-oauth/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -210,16 +256,10 @@ test('oauth deadline aborts a hung connection, a hung body, and an oversized bod
 
   const normal = await boot({
     yandexOauthUpstream: async () =>
-      new Response(
-        JSON.stringify({
-          device_code: 'device',
-          user_code: 'ABCD1234',
-          verification_url: 'https://oauth.yandex.ru/device',
-          interval: 5,
-          expires_in: 300,
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
+      new Response(deviceCodeJson, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
   })
   const ok = await normal.request('/api/yandex-oauth/device/code', {
     method: 'POST',

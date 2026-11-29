@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -10,6 +11,7 @@ import { loadConfig } from '../config/env.ts'
 import { openDatabase } from '../db/database.ts'
 import { listenAuthServer } from './server.ts'
 import { createMemoryMailSender } from '../mail/memoryMailSender.ts'
+import { clearDeviceCodeBindingsForTests } from '../providers/yandexOauthApp.ts'
 import type { YandexUpstream } from '../providers/yandexSession.ts'
 
 const password = 'correct-horse'
@@ -23,6 +25,7 @@ const config = loadConfig({
   DATABASE_PATH: databasePath,
   APP_PUBLIC_URL: 'http://127.0.0.1:5173',
   MAIL_TRANSPORT: 'memory',
+  PROVIDER_SESSION_KEY: randomBytes(32).toString('base64'),
 })
 
 type Call = {
@@ -43,19 +46,40 @@ function headerMap(init: RequestInit | undefined): Record<string, string> {
 }
 
 const yandexOauthUpstream: YandexUpstream = async (url, init) => {
-  const body = typeof init?.body === 'string' ? init.body : new TextDecoder().decode(init?.body as Uint8Array)
+  const body =
+    typeof init?.body === 'string'
+      ? init.body
+      : init?.body instanceof URLSearchParams
+        ? init.body.toString()
+        : new TextDecoder().decode(init?.body as Uint8Array)
   calls.push({ url, body, headers: headerMap(init) })
+  if (String(url).includes('/account/status')) {
+    return new Response(
+      JSON.stringify({
+        result: { account: { uid: 9, displayName: 'Legacy' }, plus: { hasPlus: false } },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
   if (body.includes(secret)) {
     return new Response(JSON.stringify({ error: 'invalid_client' }), {
       status: 400,
       headers: { 'content-type': 'application/json' },
     })
   }
-  if (url.endsWith('/token')) {
-    return new Response(JSON.stringify({ access_token: 'upstream-token', token_type: 'bearer' }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
+  if (url.endsWith('/token') || String(url).includes('/token')) {
+    return new Response(
+      JSON.stringify({
+        access_token: 'upstream-token',
+        refresh_token: 'upstream-refresh',
+        token_type: 'bearer',
+        expires_in: 3600,
+      }),
+      {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      },
+    )
   }
   return new Response(
     JSON.stringify({
@@ -186,8 +210,16 @@ test('device code proxy preserves the form body', async () => {
   assert.equal(calls[0]?.headers.authorization, undefined)
 })
 
-test('token poll proxy reaches only the token endpoint', async () => {
+test('token poll saves server-side and never returns access_token', async () => {
+  clearDeviceCodeBindingsForTests()
   const cookie = await sessionCookie()
+  const code = await request('/api/yandex-oauth/device/code', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'client_id=music&device_id=phone',
+  })
+  assert.equal(code.status, 200)
   calls.length = 0
   const result = await request('/api/yandex-oauth/token', {
     method: 'POST',
@@ -196,9 +228,27 @@ test('token poll proxy reaches only the token endpoint', async () => {
     body: 'grant_type=device_code&code=device',
   })
   assert.equal(result.status, 200)
-  assert.equal(calls[0]?.url, 'https://oauth.yandex.ru/token')
-  assert.equal(calls[0]?.body, 'grant_type=device_code&code=device')
-  assert.match(result.text, /upstream-token/)
+  assert.equal(calls.some((item) => item.url.includes('/token')), true)
+  assert.equal(result.text.includes('upstream-token'), false)
+  assert.equal(result.text.includes('upstream-refresh'), false)
+  assert.equal(result.text.includes('access_token'), false)
+  assert.equal(result.text.includes('refresh_token'), false)
+  assert.match(result.text, /"connected":true/)
+})
+
+test('legacy token rejects unknown device_code without upstream', async () => {
+  clearDeviceCodeBindingsForTests()
+  const cookie = await sessionCookie()
+  calls.length = 0
+  const result = await request('/api/yandex-oauth/token', {
+    method: 'POST',
+    cookie,
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'grant_type=device_code&code=lost-after-restart',
+  })
+  assert.equal(result.status, 400)
+  assert.equal(JSON.parse(result.text).error, 'UNKNOWN_DEVICE_CODE')
+  assert.equal(calls.length, 0)
 })
 
 test('unsupported yandex oauth path is rejected', async () => {

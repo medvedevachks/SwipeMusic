@@ -9,11 +9,16 @@ type SessionContext = {
   config: AppConfig
 }
 
-export function requireUserId(
+export type RequiredSession = {
+  userId: string
+  sessionId: string
+}
+
+export function requireSession(
   req: IncomingMessage,
   res: ServerResponse,
   context: SessionContext,
-): string | null {
+): RequiredSession | null {
   const token = readCookie(req.headers.cookie, SESSION_COOKIE)
   if (!token) {
     sendJson(res, 401, { error: 'UNAUTHENTICATED' })
@@ -32,7 +37,15 @@ export function requireUserId(
   }
 
   sessions.touch(session.id)
-  return session.userId
+  return { userId: session.userId, sessionId: session.id }
+}
+
+export function requireUserId(
+  req: IncomingMessage,
+  res: ServerResponse,
+  context: SessionContext,
+): string | null {
+  return requireSession(req, res, context)?.userId ?? null
 }
 
 export function sendJson(res: ServerResponse, status: number, body: unknown): void {

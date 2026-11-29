@@ -310,6 +310,20 @@ export class YandexDeviceAuth {
             { code: 'session_mismatch' as const },
           )
         }
+        if (
+          errorCode === 'UNKNOWN_DEVICE_CODE' ||
+          errorCode === 'DEVICE_CODE_REUSED'
+        ) {
+          emit('expired_token', 'Код недействителен — начните заново')
+          throw Object.assign(
+            new Error(
+              errorCode === 'DEVICE_CODE_REUSED'
+                ? 'Код уже использован'
+                : 'Код устарел или сервер перезапущен — начните подключение заново',
+            ),
+            { code: errorCode.toLowerCase() as 'unknown_device_code' | 'device_code_reused' },
+          )
+        }
         if (response.ok && body?.connected === true) {
           if (
             typeof body.accessToken === 'string' ||

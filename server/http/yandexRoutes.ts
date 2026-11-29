@@ -10,7 +10,12 @@ import {
   parseYandexSessionBody,
   type YandexUpstream,
 } from '../providers/yandexSession.ts'
-import { readJsonBody, requireUserId, sendJson } from './currentUser.ts'
+import {
+  readJsonBody,
+  requireSession,
+  requireUserId,
+  sendJson,
+} from './currentUser.ts'
 import {
   createUpstreamDeadline,
   DEFAULT_UPSTREAM_TIMEOUT_MS,
@@ -71,10 +76,11 @@ export async function handleYandexProviderRequest(
     return
   }
 
-  const userId = requireUserId(req, res, context)
-  if (!userId) {
+  const session = requireSession(req, res, context)
+  if (!session) {
     return
   }
+  const { userId, sessionId } = session
   const key = requireKey(context, res)
   if (!key) {
     return
@@ -116,7 +122,11 @@ export async function handleYandexProviderRequest(
   }
 
   if (method === 'POST' && path === '/api/me/providers/yandex/device/code') {
-    const result = await oauthApp.requestDeviceCode(userId, upstreamOf(context))
+    const result = await oauthApp.requestDeviceCode(
+      userId,
+      sessionId,
+      upstreamOf(context),
+    )
     if (!result.ok) {
       if (result.error === 'OAUTH_APP_REQUIRED') {
         sendJson(res, 400, {
@@ -149,6 +159,7 @@ export async function handleYandexProviderRequest(
         : ''
     const result = await oauthApp.pollDeviceToken(
       userId,
+      sessionId,
       deviceCode,
       upstreamOf(context),
     )
@@ -164,9 +175,13 @@ export async function handleYandexProviderRequest(
         sendJson(res, 400, { error: 'VALIDATION', fields: { deviceCode: 'Нужен deviceCode' } })
         return
       }
-      if (result.error === 'SESSION_MISMATCH') {
-        sendJson(res, 409, {
-          error: 'SESSION_MISMATCH',
+      if (
+        result.error === 'SESSION_MISMATCH' ||
+        result.error === 'UNKNOWN_DEVICE_CODE' ||
+        result.error === 'DEVICE_CODE_REUSED'
+      ) {
+        sendJson(res, result.error === 'SESSION_MISMATCH' ? 409 : 400, {
+          error: result.error,
           ...(result.description ? { description: result.description } : {}),
         })
         return
@@ -318,16 +333,23 @@ export async function handleYandexMusicProxy(
           }),
           deadline,
         )
-      } else if (
-        refreshed.fatal ||
-        refreshed.reason === 'NO_REFRESH_TOKEN' ||
-        refreshed.reason === 'OAUTH_APP_REQUIRED'
-      ) {
-        // Подтверждённый отзыв / истёкший access без возможности refresh.
+      } else if (refreshed.fatal) {
+        // Яндекс отверг refresh (invalid_grant и т.п.) — подтверждённый отзыв.
         service.invalidate(userId)
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',
-          reason: refreshed.fatal ? 'REVOKED' : 'EXPIRED',
+          reason: 'REVOKED',
+        })
+        return
+      } else if (
+        refreshed.reason === 'NO_REFRESH_TOKEN' ||
+        refreshed.reason === 'OAUTH_APP_REQUIRED'
+      ) {
+        // Нет refresh ≠ отзыв доступа. Сессию не стираем; UI просит переподключить.
+        sendJson(res, 401, {
+          error: 'YANDEX_AUTH_REQUIRED',
+          soft: true,
+          reason: 'REAUTH_REQUIRED',
         })
         return
       } else {
@@ -341,6 +363,7 @@ export async function handleYandexMusicProxy(
       }
       if (upstreamResponse.status === 401) {
         void upstreamResponse.body?.cancel().catch(() => {})
+        // После успешного refresh снова 401 — сильный сигнал отзыва.
         service.invalidate(userId)
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',

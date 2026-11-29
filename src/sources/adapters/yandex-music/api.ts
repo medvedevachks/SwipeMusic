@@ -38,7 +38,11 @@ function storeStreamCache(trackId: string, url: string): void {
   streamUrlCache.set(trackId, { url, at: Date.now() })
 }
 
-export type YandexAuthFailureReason = 'TEMPORARY' | 'EXPIRED' | 'REVOKED'
+export type YandexAuthFailureReason =
+  | 'TEMPORARY'
+  | 'EXPIRED'
+  | 'REVOKED'
+  | 'REAUTH_REQUIRED'
 
 export class YandexApiError extends Error {
   readonly status: number
@@ -468,12 +472,16 @@ function readErrorPayload(text: string): {
     const reason =
       parsed.reason === 'TEMPORARY' ||
       parsed.reason === 'EXPIRED' ||
-      parsed.reason === 'REVOKED'
+      parsed.reason === 'REVOKED' ||
+      parsed.reason === 'REAUTH_REQUIRED'
         ? parsed.reason
         : null
     return {
       code,
-      soft: parsed.soft === true || reason === 'TEMPORARY',
+      soft:
+        parsed.soft === true ||
+        reason === 'TEMPORARY' ||
+        reason === 'REAUTH_REQUIRED',
       reason,
     }
   } catch {
