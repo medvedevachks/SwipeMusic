@@ -1,4 +1,11 @@
-import type { YandexAuthSession, YandexDeviceCode } from './types.ts'
+import type { YandexPublicProfile } from './sessionClient.ts'
+import type { YandexDeviceCode } from './types.ts'
+
+/** Успех Device Flow после server-side save: токены на backend, во frontend только профиль. */
+export type YandexDeviceAuthConnected = {
+  connected: true
+  profile: YandexPublicProfile
+}
 
 function logAuth(message: string, detail?: string): void {
   // Не тянем Vite-only import.meta.env — модуль должен работать и в node:test.
@@ -194,7 +201,7 @@ export class YandexDeviceAuth {
     expiresIn: number,
     onStatus?: (event: YandexDeviceAuthStatusEvent) => void,
     externalSignal?: AbortSignal,
-  ): Promise<YandexAuthSession> {
+  ): Promise<YandexDeviceAuthConnected> {
     if (!this.abort || this.abort.signal.aborted) {
       this.abort = new AbortController()
     }
@@ -296,29 +303,39 @@ export class YandexDeviceAuth {
             code: 'oauth_app_required' as const,
           })
         }
-        if (!response.ok || typeof body?.accessToken !== 'string') {
-          const detail =
-            typeof body?.description === 'string'
-              ? body.description
-              : `HTTP ${response.status}`
-          logAuth('device token failed', detail.slice(0, 200))
-          throw new Error(detail || 'Не удалось получить токен Яндекса')
+        if (errorCode === 'SESSION_MISMATCH' || response.status === 409) {
+          emit('cancelled', 'Сессия Swipe Music сменилась')
+          throw Object.assign(
+            new Error('Сессия Swipe Music сменилась во время OAuth'),
+            { code: 'session_mismatch' as const },
+          )
+        }
+        if (response.ok && body?.connected === true) {
+          if (
+            typeof body.accessToken === 'string' ||
+            typeof body.refreshToken === 'string'
+          ) {
+            throw new Error('Сервер вернул токены во frontend — отказ')
+          }
+          logAuth('device connected (server-side session)')
+          emit('success', 'Подключено')
+          return {
+            connected: true,
+            profile: {
+              displayName:
+                typeof body.displayName === 'string' ? body.displayName : null,
+              hasPlus: body.hasPlus === true,
+              uid: typeof body.uid === 'number' && Number.isFinite(body.uid) ? body.uid : null,
+            },
+          }
         }
 
-        logAuth('device token received')
-        emit('success', 'Подключено')
-        return {
-          accessToken: body.accessToken,
-          ...(typeof body.refreshToken === 'string'
-            ? { refreshToken: body.refreshToken }
-            : {}),
-          ...(typeof body.expiresIn === 'number'
-            ? { expiresAt: Date.now() + body.expiresIn * 1000 }
-            : {}),
-          ...(typeof body.tokenType === 'string'
-            ? { tokenType: body.tokenType }
-            : {}),
-        }
+        const detail =
+          typeof body?.description === 'string'
+            ? body.description
+            : `HTTP ${response.status}`
+        logAuth('device token failed', detail.slice(0, 200))
+        throw new Error(detail || 'Не удалось завершить подключение Яндекса')
       }
 
       emit('expired_token', 'Код истёк')
@@ -341,7 +358,7 @@ export class YandexDeviceAuth {
     onStatus?: (event: YandexDeviceAuthStatusEvent) => void
     signal?: AbortSignal
     openBrowser?: (url: string) => void
-  }): Promise<YandexAuthSession> {
+  }): Promise<YandexDeviceAuthConnected> {
     this.cancel()
     this.abort = new AbortController()
     const onExternalAbort = () => this.cancel()

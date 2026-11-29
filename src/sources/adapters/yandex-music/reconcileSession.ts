@@ -37,8 +37,15 @@ export async function reconcileYandexConnection(input: {
 
   const owner = await input.storage.readOwner()
   let foreignCacheCleared = false
+  let legacyRemoved = false
+  // Смена пользователя: чужой legacy-токен нельзя мигрировать на B.
   if (owner !== input.userId) {
     await input.storage.clearLibrary()
+    const foreignLegacy = await input.storage.readLegacy()
+    if (foreignLegacy?.accessToken) {
+      await input.storage.removeLegacy()
+      legacyRemoved = true
+    }
     await input.storage.writeOwner(input.userId)
     foreignCacheCleared = true
   }
@@ -49,7 +56,7 @@ export async function reconcileYandexConnection(input: {
       connected: false,
       unauthenticated: true,
       migrated: false,
-      legacyRemoved: false,
+      legacyRemoved,
       foreignCacheCleared,
       profile: null,
     }
@@ -72,7 +79,7 @@ export async function reconcileYandexConnection(input: {
       connected: true,
       unauthenticated: false,
       migrated: false,
-      legacyRemoved: false,
+      legacyRemoved,
       foreignCacheCleared,
       profile: status.profile,
     }
@@ -84,12 +91,13 @@ export async function reconcileYandexConnection(input: {
       connected: false,
       unauthenticated: false,
       migrated: false,
-      legacyRemoved: false,
+      legacyRemoved,
       foreignCacheCleared,
       profile: null,
     }
   }
 
+  // Миграция только если legacy принадлежит текущему owner (уже выставлен выше).
   try {
     const profile = await input.saveLegacy(legacy)
     await input.storage.removeLegacy()
@@ -106,7 +114,7 @@ export async function reconcileYandexConnection(input: {
       connected: false,
       unauthenticated: false,
       migrated: false,
-      legacyRemoved: false,
+      legacyRemoved,
       foreignCacheCleared,
       profile: null,
     }

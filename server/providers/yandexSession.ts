@@ -174,5 +174,86 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
     invalidate(userId: string): void {
       connections.delete(userId, YANDEX_PROVIDER_ID)
     },
+
+    /**
+     * Попытка refresh. Не удаляет сессию при сетевой ошибке.
+     * fatal=true только если refresh_token отвергнут (invalid_grant и т.п.).
+     */
+    async tryRefresh(
+      userId: string,
+      credentials: { clientId: string; clientSecret: string } | null,
+      upstream: YandexUpstream,
+    ): Promise<
+      | { ok: true; accessToken: string }
+      | { ok: false; fatal: boolean; reason: string }
+    > {
+      const current = read(userId)
+      if (!current?.refreshToken) {
+        return { ok: false, fatal: false, reason: 'NO_REFRESH_TOKEN' }
+      }
+      if (!credentials) {
+        return { ok: false, fatal: false, reason: 'OAUTH_APP_REQUIRED' }
+      }
+      const body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: current.refreshToken,
+        client_id: credentials.clientId,
+        client_secret: credentials.clientSecret,
+      })
+      let response: Response
+      try {
+        response = await upstream('https://oauth.yandex.ru/token', {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body,
+        })
+      } catch {
+        return { ok: false, fatal: false, reason: 'NETWORK' }
+      }
+      let payload: Record<string, unknown> = {}
+      try {
+        payload = (await response.json()) as Record<string, unknown>
+      } catch {
+        return { ok: false, fatal: false, reason: 'UPSTREAM' }
+      }
+      const oauthError = typeof payload.error === 'string' ? payload.error : null
+      if (
+        oauthError === 'invalid_grant' ||
+        oauthError === 'invalid_client' ||
+        oauthError === 'unauthorized_client'
+      ) {
+        return { ok: false, fatal: true, reason: oauthError }
+      }
+      if (
+        !response.ok ||
+        typeof payload.access_token !== 'string' ||
+        !payload.access_token
+      ) {
+        return { ok: false, fatal: false, reason: oauthError ?? 'UPSTREAM' }
+      }
+      const stored: StoredProviderSession = {
+        ...current,
+        accessToken: payload.access_token,
+        ...(typeof payload.refresh_token === 'string' && payload.refresh_token
+          ? { refreshToken: payload.refresh_token }
+          : {}),
+        ...(typeof payload.expires_in === 'number'
+          ? { expiresAt: Date.now() + payload.expires_in * 1000 }
+          : {}),
+        ...(typeof payload.token_type === 'string'
+          ? { tokenType: payload.token_type }
+          : {}),
+      }
+      connections.save(
+        userId,
+        YANDEX_PROVIDER_ID,
+        encryptProviderSession(key, stored),
+        new Date().toISOString(),
+      )
+      return { ok: true, accessToken: stored.accessToken }
+    },
   }
 }

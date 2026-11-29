@@ -38,15 +38,26 @@ function storeStreamCache(trackId: string, url: string): void {
   streamUrlCache.set(trackId, { url, at: Date.now() })
 }
 
+export type YandexAuthFailureReason = 'TEMPORARY' | 'EXPIRED' | 'REVOKED'
+
 export class YandexApiError extends Error {
   readonly status: number
   readonly code: string
+  readonly soft: boolean
+  readonly reason: YandexAuthFailureReason | null
 
-  constructor(message: string, status: number, code = 'UPSTREAM') {
+  constructor(
+    message: string,
+    status: number,
+    code = 'UPSTREAM',
+    options?: { soft?: boolean; reason?: YandexAuthFailureReason | null },
+  ) {
     super(message)
     this.name = 'YandexApiError'
     this.status = status
     this.code = code
+    this.soft = options?.soft === true
+    this.reason = options?.reason ?? null
   }
 }
 
@@ -402,7 +413,7 @@ export class YandexMusicApiClient {
         response.status === 431
           ? ' (Request Header Fields Too Large — обычно Cookie через proxy; перезапустите dev-сервер)'
           : ''
-      const code = readErrorCode(text)
+      const parsedError = readErrorPayload(text)
       pushYandexDevLog({
         stage: 'error',
         message: 'Yandex Music API error',
@@ -411,7 +422,8 @@ export class YandexMusicApiClient {
       throw new YandexApiError(
         `Yandex Music API ${response.status}${hint}`,
         response.status,
-        code,
+        parsedError.code,
+        { soft: parsedError.soft, reason: parsedError.reason },
       )
     }
 
@@ -435,21 +447,38 @@ export class YandexMusicApiClient {
   }
 }
 
-function readErrorCode(text: string): string {
+function readErrorPayload(text: string): {
+  code: string
+  soft: boolean
+  reason: YandexAuthFailureReason | null
+} {
   try {
-    const parsed = JSON.parse(text) as { error?: unknown }
-    if (
+    const parsed = JSON.parse(text) as {
+      error?: unknown
+      soft?: unknown
+      reason?: unknown
+    }
+    const code =
       typeof parsed.error === 'string' &&
       parsed.error.length > 0 &&
       parsed.error.length < 64 &&
       !parsed.error.includes(' ')
-    ) {
-      return parsed.error
+        ? parsed.error
+        : 'UPSTREAM'
+    const reason =
+      parsed.reason === 'TEMPORARY' ||
+      parsed.reason === 'EXPIRED' ||
+      parsed.reason === 'REVOKED'
+        ? parsed.reason
+        : null
+    return {
+      code,
+      soft: parsed.soft === true || reason === 'TEMPORARY',
+      reason,
     }
   } catch {
-    return 'UPSTREAM'
+    return { code: 'UPSTREAM', soft: false, reason: null }
   }
-  return 'UPSTREAM'
 }
 
 function xmlMatch(xml: string, tag: string): string | null {

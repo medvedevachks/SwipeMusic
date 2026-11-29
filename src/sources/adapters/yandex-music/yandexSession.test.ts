@@ -142,6 +142,26 @@ test('switching swipe users clears the previous Yandex cache', async () => {
   assert.equal(result.connected, false)
 })
 
+test('legacy token of user A is discarded on switch to B and never migrated', async () => {
+  const storage = memoryStorage({ owner: 'user-a', legacy: legacySession })
+  let savedToken: string | null = null
+  const result = await reconcileYandexConnection({
+    userId: 'user-b',
+    readStatus: async () => ({ kind: 'status', connected: false, profile: null }),
+    saveLegacy: async (session) => {
+      savedToken = session.accessToken
+      return { displayName: 'Hijacked', hasPlus: false, uid: 99 }
+    },
+    storage,
+  })
+  assert.equal(savedToken, null)
+  assert.equal(storage.legacy, null)
+  assert.equal(result.legacyRemoved, true)
+  assert.equal(result.foreignCacheCleared, true)
+  assert.equal(result.migrated, false)
+  assert.equal(result.connected, false)
+})
+
 test('disconnect calls backend delete before clearing local state', async () => {
   const order: string[] = []
   await disconnectYandexAccount({

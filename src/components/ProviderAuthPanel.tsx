@@ -22,6 +22,8 @@ type ProviderAuthPanelProps = {
   pluginId: string
   /** Fallback title, если дескриптор ещё не загружен. */
   name: string
+  /** Уведомление о смене статуса (например, скрыть OAuth-форму при Connected). */
+  onStatusChange?: (descriptor: ProviderStatusDescriptor) => void
 }
 
 function DeviceAuthPanel({ deviceAuth }: { deviceAuth: ProviderDeviceAuthView }) {
@@ -179,7 +181,11 @@ async function resolveDescriptor(
  * Универсальная панель источника.
  * Рендерит только поля ProviderStatusDescriptor — без текстов и спец-веток.
  */
-export function ProviderAuthPanel({ pluginId, name }: ProviderAuthPanelProps) {
+export function ProviderAuthPanel({
+  pluginId,
+  name,
+  onStatusChange,
+}: ProviderAuthPanelProps) {
   const [state, setState] = useState<PanelState>({
     descriptor: null,
     busy: false,
@@ -193,19 +199,28 @@ export function ProviderAuthPanel({ pluginId, name }: ProviderAuthPanelProps) {
     return pluginRegistry.getAuthenticationProvider(pluginId)
   }, [pluginId])
 
+  const publishDescriptor = useCallback(
+    (descriptor: ProviderStatusDescriptor) => {
+      setState((prev) => ({
+        ...prev,
+        descriptor,
+        actionError: null,
+      }))
+      onStatusChange?.(descriptor)
+    },
+    [onStatusChange],
+  )
+
   const refresh = useCallback(async () => {
     const auth = resolveAuth()
     if (!auth) {
-      setState((prev) => ({
-        ...prev,
-        descriptor: {
-          status: 'error',
-          title: name,
-          description: 'Authentication unavailable',
-          severity: 'error',
-          actions: [],
-        },
-      }))
+      publishDescriptor({
+        status: 'error',
+        title: name,
+        description: 'Authentication unavailable',
+        severity: 'error',
+        actions: [],
+      })
       return
     }
 
@@ -229,25 +244,18 @@ export function ProviderAuthPanel({ pluginId, name }: ProviderAuthPanelProps) {
         getPlayerManager().releaseDevice(pluginId)
       }
 
-      setState((prev) => ({
-        ...prev,
-        descriptor,
-        actionError: null,
-      }))
+      publishDescriptor(descriptor)
     } catch (error) {
-      setState((prev) => ({
-        ...prev,
-        descriptor: {
-          status: 'error',
-          title: name,
-          description:
-            error instanceof Error ? error.message : 'Provider status error',
-          severity: 'error',
-          actions: [],
-        },
-      }))
+      publishDescriptor({
+        status: 'error',
+        title: name,
+        description:
+          error instanceof Error ? error.message : 'Provider status error',
+        severity: 'error',
+        actions: [],
+      })
     }
-  }, [name, pluginId, resolveAuth])
+  }, [name, pluginId, publishDescriptor, resolveAuth])
 
   useEffect(() => {
     void refresh()
@@ -278,11 +286,7 @@ export function ProviderAuthPanel({ pluginId, name }: ProviderAuthPanelProps) {
             login: () => auth.login(),
             readStatus: () => resolveDescriptor(auth, name),
             publish: (descriptor) => {
-              setState((prev) => ({
-                ...prev,
-                descriptor,
-                actionError: null,
-              }))
+              publishDescriptor(descriptor)
             },
             isCancelled: () => suppressLoginError.current,
           })

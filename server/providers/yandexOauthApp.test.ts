@@ -30,6 +30,11 @@ const config = loadConfig({
 const calls: Array<{ url: string; body: string }> = []
 let tokenMode: 'pending' | 'slow' | 'denied' | 'expired' | 'success' | 'network' =
   'pending'
+/** Поведение music API для soft-401 / refresh сценариев. */
+let musicMode: 'ok' | 'unauthorized' | 'unauthorized-then-ok' = 'ok'
+let musicUnauthorizedHits = 0
+let lastDeviceCode = 'device-xyz'
+let deviceCodeSeq = 0
 
 const yandexUpstream: YandexUpstream = async (url, init) => {
   const body =
@@ -42,9 +47,11 @@ const yandexUpstream: YandexUpstream = async (url, init) => {
   if (url.includes('/device/code')) {
     assert.equal(body.includes('client_secret'), false)
     assert.match(body, /client_id=app-client/)
+    deviceCodeSeq += 1
+    lastDeviceCode = `device-${deviceCodeSeq}`
     return new Response(
       JSON.stringify({
-        device_code: 'device-xyz',
+        device_code: lastDeviceCode,
         user_code: 'ABCD-1234',
         verification_url: 'https://oauth.yandex.ru/device',
         interval: 1,
@@ -53,10 +60,52 @@ const yandexUpstream: YandexUpstream = async (url, init) => {
       { status: 200, headers: { 'content-type': 'application/json' } },
     )
   }
+  if (url.includes('api.music.yandex.net') || url.includes('/account/status')) {
+    if (musicMode === 'unauthorized') {
+      return new Response(JSON.stringify({ error: 'unauthorized' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })
+    }
+    if (musicMode === 'unauthorized-then-ok') {
+      musicUnauthorizedHits += 1
+      if (musicUnauthorizedHits === 1) {
+        return new Response(JSON.stringify({ error: 'unauthorized' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+    }
+    const authorization = new Headers(init.headers).get('authorization')
+    return new Response(
+      JSON.stringify({
+        result: {
+          account: { uid: 77, displayName: 'Device User', login: 'device' },
+          plus: { hasPlus: true },
+        },
+        echoAuth: authorization,
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )
+  }
   if (url.includes('/token')) {
     assert.match(body, /client_secret=app-secret/)
     assert.match(body, /client_id=app-client/)
-    assert.match(body, /code=device-xyz/)
+    if (body.includes('grant_type=refresh_token')) {
+      if (tokenMode === 'network') {
+        throw new Error('network down')
+      }
+      return new Response(
+        JSON.stringify({
+          access_token: 'access-refreshed',
+          refresh_token: 'refresh-rotated',
+          expires_in: 3600,
+          token_type: 'bearer',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }
+    assert.match(body, /code=device-/)
     assert.equal(body.includes('app-secret') && body.includes('grant_type'), true)
     if (tokenMode === 'pending') {
       return new Response(JSON.stringify({ error: 'authorization_pending' }), {
@@ -209,7 +258,7 @@ test('oauth-app required before device code; secret never returned to client', a
   })
   assert.equal(code.status, 200)
   assert.equal(code.body.userCode, 'ABCD-1234')
-  assert.equal(code.body.deviceCode, 'device-xyz')
+  assert.equal(typeof code.body.deviceCode, 'string')
   assert.equal(calls.some((item) => item.url.includes('/device/code')), true)
 })
 
@@ -220,12 +269,18 @@ test('device token injects secret server-side and maps oauth errors', async () =
     cookie,
     body: { clientId: 'app-client', clientSecret: 'app-secret' },
   })
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  assert.equal(issued.status, 200)
+  const deviceCode = String(issued.body.deviceCode)
 
   tokenMode = 'pending'
   let result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
     cookie,
-    body: { deviceCode: 'device-xyz' },
+    body: { deviceCode },
   })
   assert.equal(result.status, 400)
   assert.equal(result.body.error, 'authorization_pending')
@@ -234,7 +289,7 @@ test('device token injects secret server-side and maps oauth errors', async () =
   result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
     cookie,
-    body: { deviceCode: 'device-xyz' },
+    body: { deviceCode },
   })
   assert.equal(result.body.error, 'slow_down')
 
@@ -242,7 +297,7 @@ test('device token injects secret server-side and maps oauth errors', async () =
   result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
     cookie,
-    body: { deviceCode: 'device-xyz' },
+    body: { deviceCode },
   })
   assert.equal(result.body.error, 'access_denied')
 
@@ -250,7 +305,7 @@ test('device token injects secret server-side and maps oauth errors', async () =
   result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
     cookie,
-    body: { deviceCode: 'device-xyz' },
+    body: { deviceCode },
   })
   assert.equal(result.body.error, 'expired_token')
 
@@ -258,11 +313,23 @@ test('device token injects secret server-side and maps oauth errors', async () =
   result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
     cookie,
-    body: { deviceCode: 'device-xyz' },
+    body: { deviceCode },
   })
   assert.equal(result.status, 200)
-  assert.equal(result.body.accessToken, 'access-from-device')
-  assert.equal(result.body.refreshToken, 'refresh-from-device')
+  assert.equal(result.body.connected, true)
+  assert.equal(result.body.displayName, 'Device User')
+  assert.equal(result.body.hasPlus, true)
+  assert.equal(result.body.uid, 77)
+  assert.equal(result.body.accessToken, undefined)
+  assert.equal(result.body.refreshToken, undefined)
+  assert.equal(JSON.stringify(result.body).includes('access-from-device'), false)
+  assert.equal(JSON.stringify(result.body).includes('refresh-from-device'), false)
+
+  const status = await api('/api/me/providers/yandex/status', { cookie })
+  assert.equal(status.status, 200)
+  assert.equal(status.body.connected, true)
+  assert.equal(status.body.displayName, 'Device User')
+  assert.equal(JSON.stringify(status.body).includes('access-from-device'), false)
 })
 
 test('users cannot read each other oauth apps', async () => {
@@ -275,4 +342,166 @@ test('users cannot read each other oauth apps', async () => {
   })
   const b = await api('/api/me/providers/yandex/oauth-app', { cookie: cookieB })
   assert.equal(b.body.configured, false)
+})
+
+async function connectDevice(cookie: string): Promise<void> {
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  assert.equal(issued.status, 200)
+  tokenMode = 'success'
+  musicMode = 'ok'
+  const result = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(result.status, 200)
+  assert.equal(result.body.connected, true)
+}
+
+test('music soft 401 keeps session; refresh recovers without token leak', async () => {
+  const cookie = await sessionCookie()
+  await connectDevice(cookie)
+
+  musicMode = 'unauthorized'
+  tokenMode = 'network'
+  const soft = await api('/api/yandex-music/account/status', { cookie })
+  assert.equal(soft.status, 401)
+  assert.equal(soft.body.error, 'YANDEX_AUTH_REQUIRED')
+  assert.equal(soft.body.soft, true)
+  assert.equal(soft.body.reason, 'TEMPORARY')
+
+  const still = await api('/api/me/providers/yandex/status', { cookie })
+  assert.equal(still.body.connected, true)
+  assert.equal(still.body.displayName, 'Device User')
+
+  musicMode = 'unauthorized-then-ok'
+  musicUnauthorizedHits = 0
+  tokenMode = 'success'
+  const recovered = await api('/api/yandex-music/account/status', { cookie })
+  assert.equal(recovered.status, 200)
+  assert.equal(recovered.text.includes('access-refreshed'), false)
+  assert.equal(recovered.text.includes('refresh-from-device'), false)
+  assert.equal(recovered.text.includes('refresh-rotated'), false)
+
+  const after = await api('/api/me/providers/yandex/status', { cookie })
+  assert.equal(after.body.connected, true)
+})
+
+test('disconnect removes only current user yandex session', async () => {
+  const cookieA = await sessionCookie()
+  const cookieB = await sessionCookie()
+  await connectDevice(cookieA)
+  await connectDevice(cookieB)
+
+  const removed = await api('/api/me/providers/yandex/session', {
+    method: 'DELETE',
+    cookie: cookieA,
+  })
+  assert.equal(removed.status, 200)
+  assert.equal(removed.body.connected, false)
+
+  const statusA = await api('/api/me/providers/yandex/status', { cookie: cookieA })
+  const statusB = await api('/api/me/providers/yandex/status', { cookie: cookieB })
+  assert.equal(statusA.body.connected, false)
+  assert.equal(statusB.body.connected, true)
+})
+
+test('device code is bound to swipe session; other user cannot poll it', async () => {
+  const cookieA = await sessionCookie()
+  const cookieB = await sessionCookie()
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie: cookieA,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie: cookieB,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  const code = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie: cookieA,
+  })
+  assert.equal(code.status, 200)
+  tokenMode = 'success'
+  musicMode = 'ok'
+  const stolen = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie: cookieB,
+    body: { deviceCode: code.body.deviceCode },
+  })
+  assert.equal(stolen.status, 409)
+  assert.equal(stolen.body.error, 'SESSION_MISMATCH')
+  assert.equal(stolen.body.accessToken, undefined)
+  const statusB = await api('/api/me/providers/yandex/status', { cookie: cookieB })
+  assert.equal(statusB.body.connected, false)
+})
+
+test('oauth provider responses never echo access_token or refresh_token', async () => {
+  const cookie = await sessionCookie()
+  await connectDevice(cookie)
+  const paths = [
+    '/api/me/providers/yandex/status',
+    '/api/me/providers/yandex/oauth-app',
+  ]
+  for (const path of paths) {
+    const result = await api(path, { cookie })
+    assert.equal(result.status, 200)
+    assert.equal(result.text.includes('access_token'), false, path)
+    assert.equal(result.text.includes('refresh_token'), false, path)
+    assert.equal(result.text.includes('accessToken'), false, path)
+    assert.equal(result.text.includes('refreshToken'), false, path)
+    assert.equal(result.text.includes('access-from-device'), false, path)
+  }
+  const issued = await api('/api/me/providers/yandex/device/code', {
+    method: 'POST',
+    cookie,
+  })
+  tokenMode = 'success'
+  const token = await api('/api/me/providers/yandex/device/token', {
+    method: 'POST',
+    cookie,
+    body: { deviceCode: issued.body.deviceCode },
+  })
+  assert.equal(token.status, 200)
+  assert.equal(token.text.includes('access_token'), false)
+  assert.equal(token.text.includes('refresh_token'), false)
+  assert.equal(token.text.includes('accessToken'), false)
+  assert.equal(token.text.includes('refreshToken'), false)
+})
+
+test('expired access without refresh invalidates; temporary refresh keeps session', async () => {
+  const cookie = await sessionCookie()
+  await api('/api/me/providers/yandex/oauth-app', {
+    method: 'PUT',
+    cookie,
+    body: { clientId: 'app-client', clientSecret: 'app-secret' },
+  })
+  // Сохраняем сессию без refresh через legacy PUT.
+  musicMode = 'ok'
+  const saved = await api('/api/me/providers/yandex/session', {
+    method: 'PUT',
+    cookie,
+    body: { accessToken: 'access-from-device' },
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.connected, true)
+  assert.equal(saved.body.accessToken, undefined)
+
+  musicMode = 'unauthorized'
+  const expired = await api('/api/yandex-music/account/status', { cookie })
+  assert.equal(expired.status, 401)
+  assert.equal(expired.body.reason, 'EXPIRED')
+  assert.equal(expired.body.soft, undefined)
+  const after = await api('/api/me/providers/yandex/status', { cookie })
+  assert.equal(after.body.connected, false)
 })

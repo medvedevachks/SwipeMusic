@@ -9,6 +9,7 @@ import { YandexOauthAppSettings } from '../components/YandexOauthAppSettings'
 import {
   disablePlugin,
   enablePlugin,
+  isProviderConnectedStatus,
   pluginRegistry,
 } from '../sdk'
 import { bootstrapMusicSources, sourceTypeLabel } from '../sources'
@@ -31,6 +32,7 @@ function capabilityLabels(sourceId: string): string[] {
 export default function Sources() {
   bootstrapMusicSources()
   const [yandexCredEpoch, setYandexCredEpoch] = useState(0)
+  const [yandexConnected, setYandexConnected] = useState(false)
 
   const allSources = useSourceManagerStore((state) => state.sources)
   const sources = allSources.filter((source) => !isDemoSourceId(source.id))
@@ -71,7 +73,7 @@ export default function Sources() {
 
       {authPlugins.map((source) => (
         <div key={source.id} className="space-y-3">
-          {source.id === 'yandex-music' ? (
+          {source.id === 'yandex-music' && !yandexConnected ? (
             <YandexOauthAppSettings
               onChanged={() => setYandexCredEpoch((value) => value + 1)}
             />
@@ -80,6 +82,15 @@ export default function Sources() {
             key={`${source.id}-${source.id === 'yandex-music' ? yandexCredEpoch : 0}`}
             pluginId={source.id}
             name={source.name}
+            onStatusChange={
+              source.id === 'yandex-music'
+                ? (descriptor) => {
+                    setYandexConnected(
+                      isProviderConnectedStatus(descriptor.status),
+                    )
+                  }
+                : undefined
+            }
           />
         </div>
       ))}

@@ -12,6 +12,13 @@ function jsonResponse(status: number, body: unknown): Response {
   })
 }
 
+const connectedBody = {
+  connected: true,
+  displayName: 'Test User',
+  hasPlus: true,
+  uid: 42,
+}
+
 test('pending → success with status updates and browser open', async () => {
   let tokenCalls = 0
   const events: YandexDeviceAuthStatusEvent[] = []
@@ -30,21 +37,43 @@ test('pending → success with status updates and browser open', async () => {
     if (tokenCalls === 1) {
       return jsonResponse(400, { error: 'authorization_pending' })
     }
-    return jsonResponse(200, {
-      accessToken: 'tok',
-      refreshToken: 'ref',
-      expiresIn: 60,
-    })
+    return jsonResponse(200, connectedBody)
   }
   const auth = new YandexDeviceAuth({ http, timeoutMs: 2000 })
-  const session = await auth.run({
+  const result = await auth.run({
     onStatus: (event) => events.push(event),
     openBrowser: (url) => opened.push(url),
   })
-  assert.equal(session.accessToken, 'tok')
+  assert.equal(result.connected, true)
+  assert.equal(result.profile.displayName, 'Test User')
+  assert.equal(result.profile.hasPlus, true)
+  assert.equal(result.profile.uid, 42)
   assert.equal(opened[0], 'https://oauth.yandex.ru/device')
   assert.ok(events.some((item) => item.status === 'authorization_pending'))
   assert.ok(events.some((item) => item.status === 'success'))
+})
+
+test('rejects token leak in connected response', async () => {
+  const auth = new YandexDeviceAuth({
+    http: async (url) => {
+      if (url.includes('/device/code')) {
+        return jsonResponse(200, {
+          deviceCode: 'dev',
+          userCode: 'CODE',
+          verificationUrl: 'https://oauth.yandex.ru/device',
+          intervalSec: 0,
+          expiresIn: 30,
+        })
+      }
+      return jsonResponse(200, {
+        connected: true,
+        accessToken: 'leaked',
+        displayName: 'X',
+      })
+    },
+    timeoutMs: 2000,
+  })
+  await assert.rejects(() => auth.run(), /токены во frontend/)
 })
 
 test('slow_down increases interval; access_denied and expired_token surface', async () => {
@@ -66,15 +95,15 @@ test('slow_down increases interval; access_denied and expired_token surface', as
         return jsonResponse(400, { error: 'slow_down' })
       }
       if (mode === 'slow_down') {
-        return jsonResponse(200, { accessToken: 'ok' })
+        return jsonResponse(200, connectedBody)
       }
       return jsonResponse(400, { error: mode })
     }
     const auth = new YandexDeviceAuth({ http, timeoutMs: 2000 })
     const events: YandexDeviceAuthStatusEvent[] = []
     if (mode === 'slow_down') {
-      const session = await auth.run({ onStatus: (event) => events.push(event) })
-      assert.equal(session.accessToken, 'ok')
+      const result = await auth.run({ onStatus: (event) => events.push(event) })
+      assert.equal(result.connected, true)
       assert.ok(events.some((item) => item.status === 'slow_down'))
       continue
     }
@@ -104,12 +133,13 @@ test('network error keeps polling; cancel stops without leaking', async () => {
     if (tokenCalls < 3) {
       throw new Error('offline')
     }
-    return jsonResponse(200, { accessToken: 'recovered' })
+    return jsonResponse(200, { ...connectedBody, displayName: 'Recovered' })
   }
   const auth = new YandexDeviceAuth({ http, timeoutMs: 500 })
   const events: YandexDeviceAuthStatusEvent[] = []
-  const session = await auth.run({ onStatus: (event) => events.push(event) })
-  assert.equal(session.accessToken, 'recovered')
+  const result = await auth.run({ onStatus: (event) => events.push(event) })
+  assert.equal(result.connected, true)
+  assert.equal(result.profile.displayName, 'Recovered')
   assert.ok(events.some((item) => item.status === 'network_error'))
 
   const cancellable = new YandexDeviceAuth({

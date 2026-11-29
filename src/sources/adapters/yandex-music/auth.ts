@@ -1,15 +1,20 @@
 import {
   YandexDeviceAuth,
+  type YandexDeviceAuthConnected,
   type YandexDeviceAuthStatusEvent,
 } from './YandexDeviceAuth.ts'
-import type { YandexAuthSession, YandexDeviceCode } from './types.ts'
+import type { YandexDeviceCode } from './types.ts'
 
-export type { YandexDeviceAuthStatus, YandexDeviceAuthStatusEvent } from './YandexDeviceAuth.ts'
+export type {
+  YandexDeviceAuthConnected,
+  YandexDeviceAuthStatus,
+  YandexDeviceAuthStatusEvent,
+} from './YandexDeviceAuth.ts'
 export { YandexDeviceAuth } from './YandexDeviceAuth.ts'
 
 /**
  * Совместимая обёртка над YandexDeviceAuth.
- * client_id / client_secret только в защищённой БД на сервере.
+ * client_id / client_secret и токены остаются на сервере.
  */
 export async function runYandexDeviceAuth(options?: {
   onCode?: (code: YandexDeviceCode) => void
@@ -17,7 +22,7 @@ export async function runYandexDeviceAuth(options?: {
   signal?: AbortSignal
   openBrowser?: (url: string) => void
   auth?: YandexDeviceAuth
-}): Promise<YandexAuthSession> {
+}): Promise<YandexDeviceAuthConnected> {
   const auth = options?.auth ?? new YandexDeviceAuth()
   return auth.run({
     onCode: options?.onCode,

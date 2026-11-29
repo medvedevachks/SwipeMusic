@@ -7,7 +7,6 @@ import { getMediaIndex, indexTracksForSource } from '../../../services/mediaInde
 import { useAuthStore } from '../../../store/authStore'
 import {
   disconnectYandexAccount,
-  persistNewYandexSession,
   reconcileYandexConnection,
 } from './reconcileSession'
 import {
@@ -26,7 +25,11 @@ import type {
 } from '../../types'
 import type { SourceType } from '../../../types/source'
 import type { Track } from '../../../types/track'
-import { YandexMusicApiClient, YandexApiError } from './api'
+import {
+  YandexMusicApiClient,
+  YandexApiError,
+  type YandexAuthFailureReason,
+} from './api'
 import { runYandexDeviceAuth } from './auth'
 import {
   formatYandexSearchCursor,
@@ -90,6 +93,8 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private api: YandexMusicApiClient
   private syncing = false
   private connected = false
+  /** Временный сбой vs подтверждённый обрыв — чтобы не показывать ложный Connected. */
+  private authHealth: 'ok' | 'temporary' | 'expired' | 'revoked' = 'ok'
   private pendingDevice: YandexDeviceCode | null = null
   private pendingDeviceExpiresAt: number | null = null
   private pendingDeviceStatus = 'Ожидаем подтверждения…'
@@ -107,7 +112,13 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       if (nextId === prevId) {
         return
       }
+      // Смена сессии во время OAuth: отменить poll, не переносить токен.
+      this.authAbort?.abort()
+      this.authAbort = null
+      this.pendingDevice = null
+      this.pendingDeviceExpiresAt = null
       this.connected = false
+      this.authHealth = 'ok'
       this.clearMemory()
       void this.bindAccount()
     })
@@ -315,11 +326,16 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   }
 
   private async beginLogin(): Promise<void> {
+    const loginUserId = useAuthStore.getState().user?.id ?? null
+    if (!loginUserId) {
+      throw new Error('Нужна сессия Swipe Music')
+    }
     this.authAbort?.abort()
     this.authAbort = new AbortController()
     this.pendingDevice = null
     this.pendingDeviceExpiresAt = null
     this.pendingDeviceStatus = 'Запрашиваем код…'
+    this.authHealth = 'ok'
     pushYandexDevLog({ stage: 'auth', message: 'login started (device flow)' })
 
     try {
@@ -342,7 +358,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         // Если статус oauth-app не прочитать — device/code вернёт OAUTH_APP_REQUIRED.
       }
 
-      const session = await runYandexDeviceAuth({
+      const connected = await runYandexDeviceAuth({
         signal: this.authAbort.signal,
         onCode: (code) => {
           this.pendingDevice = code
@@ -372,28 +388,37 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         },
       })
 
-      const profile = await persistNewYandexSession(session, (value) =>
-        saveYandexConnection(value),
-      )
+      const currentUserId = useAuthStore.getState().user?.id ?? null
+      if (!currentUserId || currentUserId !== loginUserId) {
+        this.pendingDevice = null
+        this.pendingDeviceExpiresAt = null
+        this.connected = false
+        throw Object.assign(
+          new Error('Сессия Swipe Music сменилась во время OAuth'),
+          { code: 'session_mismatch' as const },
+        )
+      }
+
+      // Токены уже сохранены на backend в device/token; legacy PUT session не нужен.
       this.pendingDevice = null
       this.pendingDeviceExpiresAt = null
       this.pendingDeviceStatus = 'Подключено'
       this.connected = true
-      const userId = useAuthStore.getState().user?.id ?? null
-      if (userId) {
-        await this.storage.setJson(OWNER_KEY, userId)
-      }
-      this.applyProfile(profile)
+      this.authHealth = 'ok'
+      await this.storage.setJson(OWNER_KEY, loginUserId)
+      this.applyProfile(connected.profile)
+      await this.storage.remove(SESSION_KEY)
       try {
         await this.refreshAccount()
       } catch (error) {
         if (error instanceof YandexApiError && error.status === 401) {
-          throw error
+          await this.applyAuthFailure(error)
+        } else {
+          pushYandexDevLog({
+            stage: 'error',
+            message: 'account refresh failed',
+          })
         }
-        pushYandexDevLog({
-          stage: 'error',
-          message: 'account refresh failed',
-        })
       }
       pushYandexDevLog({
         stage: 'auth',
@@ -414,6 +439,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     this.pendingDevice = null
     this.pendingDeviceExpiresAt = null
     this.connected = false
+    this.authHealth = 'ok'
     await disconnectYandexAccount({
       deleteRemote: () => deleteYandexConnection(),
       removeLegacy: () => this.storage.remove(SESSION_KEY),
@@ -448,7 +474,11 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
 
     await this.bindAccount()
 
-    if (!this.isAvailable()) {
+    if (
+      this.authHealth === 'expired' ||
+      this.authHealth === 'revoked' ||
+      !this.isAvailable()
+    ) {
       if (this.oauthAppConfigured === null) {
         try {
           const { readYandexOauthApp } = await import('./oauthAppClient')
@@ -458,17 +488,23 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         }
       }
       const needsApp = this.oauthAppConfigured === false
+      const reauth =
+        this.authHealth === 'expired' || this.authHealth === 'revoked'
       return {
-        status: 'disconnected',
+        status: reauth ? 'error' : 'disconnected',
         title,
-        description: needsApp
-          ? 'Укажите client_id в настройках'
-          : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
-        severity: needsApp ? 'warning' : 'neutral',
+        description: reauth
+          ? this.authHealth === 'revoked'
+            ? 'Доступ Яндекса отозван — подключите снова'
+            : 'Срок доступа истёк — подключите снова'
+          : needsApp
+            ? 'Укажите client_id в настройках'
+            : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
+        severity: reauth || needsApp ? 'warning' : 'neutral',
         actions: [
           {
             id: 'login',
-            label: 'Подключить',
+            label: reauth ? 'Подключить снова' : 'Подключить',
             variant: 'primary',
             disabled: needsApp,
             hint: needsApp
@@ -476,18 +512,21 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
               : undefined,
           },
         ],
-        setup: {
-          title: 'Yandex OAuth Device Flow',
-          description:
-            'client_id и client_secret хранятся в защищённой БД вашего аккаунта Swipe Music. Секрет не попадает в браузер при опросе токена.',
-          steps: [
-            { title: 'Сохраните client_id и client_secret' },
-            { title: 'Нажмите «Подключить»' },
-            {
-              title: 'Откройте ссылку Яндекса, введите код и подтвердите доступ',
+        setup: reauth
+          ? undefined
+          : {
+              title: 'Yandex OAuth Device Flow',
+              description:
+                'client_id и client_secret хранятся в защищённой БД вашего аккаунта Swipe Music. Секрет не попадает в браузер при опросе токена.',
+              steps: [
+                { title: 'Сохраните client_id и client_secret' },
+                { title: 'Нажмите «Подключить»' },
+                {
+                  title:
+                    'Откройте ссылку Яндекса, введите код и подтвердите доступ',
+                },
+              ],
             },
-          ],
-        },
       }
     }
 
@@ -501,13 +540,17 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       }
     }
 
+    const connectedLabel = this.syncMeta.displayName
+      ? `Подключено · ${this.syncMeta.displayName}`
+      : 'Подключено'
     return {
       status: this.syncMeta.hasPlus ? 'connected_premium' : 'connected_free',
       title,
-      description: this.syncMeta.displayName
-        ? `Connected · ${this.syncMeta.displayName}`
-        : 'Connected',
-      severity: 'success',
+      description:
+        this.authHealth === 'temporary'
+          ? `${connectedLabel} · временная ошибка сети`
+          : connectedLabel,
+      severity: this.authHealth === 'temporary' ? 'warning' : 'success',
       actions: [
         {
           id: 'sync',
@@ -679,7 +722,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   }
 
   private async refreshAccount(signal?: AbortSignal): Promise<void> {
-    if (!this.isAvailable()) {
+    if (!this.isAvailable() && this.authHealth !== 'temporary') {
       return
     }
     try {
@@ -693,20 +736,45 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
           this.syncMeta.displayName,
         hasPlus: Boolean(status.plus?.hasPlus),
       }
+      this.authHealth = 'ok'
       await this.storage.setJson(SYNC_KEY, this.syncMeta)
     } catch (error) {
       if (error instanceof YandexApiError && error.status === 401) {
-        this.connected = false
-        if (error.code === 'UNAUTHENTICATED') {
-          this.clearMemory()
-        } else {
-          await this.storage.remove(SESSION_KEY)
-          await this.clearStoredLibrary()
-          await deleteYandexConnection()
-        }
+        await this.applyAuthFailure(error)
       }
       throw error
     }
+  }
+
+  /**
+   * TEMPORARY — сессия на сервере жива, UI остаётся Connected с предупреждением.
+   * EXPIRED / REVOKED — сервер инвалидировал; Connected снимаем.
+   */
+  private async applyAuthFailure(error: YandexApiError): Promise<void> {
+    const reason: YandexAuthFailureReason =
+      error.reason ??
+      (error.soft ? 'TEMPORARY' : 'REVOKED')
+    pushYandexDevLog({
+      stage: 'error',
+      message: 'account auth failure',
+      detail: reason,
+    })
+    if (reason === 'TEMPORARY') {
+      const view = await readYandexConnection()
+      if (view.kind === 'status' && view.connected) {
+        this.connected = true
+        this.authHealth = 'temporary'
+        return
+      }
+      this.connected = false
+      this.authHealth = 'expired'
+      this.clearMemory()
+      return
+    }
+    this.connected = false
+    this.authHealth = reason === 'EXPIRED' ? 'expired' : 'revoked'
+    await this.storage.remove(SESSION_KEY)
+    this.clearMemory()
   }
 
   private async bindAccount(): Promise<void> {
@@ -714,6 +782,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     const userId = useAuthStore.getState().user?.id ?? null
     if (!userId) {
       this.connected = false
+      this.authHealth = 'ok'
       this.clearMemory()
       return
     }
@@ -738,9 +807,13 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     }
     this.connected = outcome.connected
     if (!outcome.connected) {
+      if (this.authHealth !== 'expired' && this.authHealth !== 'revoked') {
+        this.authHealth = 'ok'
+      }
       this.clearMemory()
       return
     }
+    this.authHealth = 'ok'
     await this.loadLibraryCache()
     this.applyProfile(outcome.profile)
   }

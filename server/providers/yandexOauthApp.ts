@@ -13,6 +13,20 @@ const TOKEN_URL = 'https://oauth.yandex.ru/token'
 const DEFAULT_VERIFY_URL = 'https://oauth.yandex.ru/device'
 const MAX_OAUTH_BODY = 16_384
 
+/**
+ * Привязка device_code → Swipe userId на время Device Flow.
+ * На уровне модуля: createYandexOauthAppService создаётся на каждый HTTP-запрос.
+ */
+const deviceCodeOwners = new Map<string, { userId: string; expiresAt: number }>()
+
+function pruneDeviceOwners(now = Date.now()): void {
+  for (const [code, meta] of deviceCodeOwners) {
+    if (meta.expiresAt <= now) {
+      deviceCodeOwners.delete(code)
+    }
+  }
+}
+
 export type YandexOauthAppInput = {
   clientId: string
   clientSecret?: string
@@ -139,6 +153,11 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
         ) {
           return { ok: false, error: 'UPSTREAM' }
         }
+        pruneDeviceOwners()
+        deviceCodeOwners.set(data.device_code, {
+          userId,
+          expiresAt: Date.now() + Math.max(1, data.expires_in) * 1000,
+        })
         return {
           ok: true,
           value: {
@@ -179,6 +198,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           error:
             | 'OAUTH_APP_REQUIRED'
             | 'VALIDATION'
+            | 'SESSION_MISMATCH'
             | 'authorization_pending'
             | 'slow_down'
             | 'access_denied'
@@ -189,6 +209,15 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
     > {
       if (!deviceCode.trim()) {
         return { ok: false, error: 'VALIDATION' }
+      }
+      pruneDeviceOwners()
+      const owner = deviceCodeOwners.get(deviceCode)
+      if (owner && owner.userId !== userId) {
+        return {
+          ok: false,
+          error: 'SESSION_MISMATCH',
+          description: 'OAuth-попытка привязана к другой сессии Swipe Music',
+        }
       }
       const credentials = readCredentials(userId)
       if (!credentials) {
@@ -247,6 +276,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
                   : undefined,
           }
         }
+        deviceCodeOwners.delete(deviceCode)
         return {
           ok: true,
           value: {

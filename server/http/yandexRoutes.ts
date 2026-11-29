@@ -164,6 +164,13 @@ export async function handleYandexProviderRequest(
         sendJson(res, 400, { error: 'VALIDATION', fields: { deviceCode: 'Нужен deviceCode' } })
         return
       }
+      if (result.error === 'SESSION_MISMATCH') {
+        sendJson(res, 409, {
+          error: 'SESSION_MISMATCH',
+          ...(result.description ? { description: result.description } : {}),
+        })
+        return
+      }
       if (
         result.error === 'authorization_pending' ||
         result.error === 'slow_down' ||
@@ -182,13 +189,30 @@ export async function handleYandexProviderRequest(
       })
       return
     }
+    // ACC-YA-SESSION: токены остаются на backend, во frontend только публичный статус.
+    const saved = await service.save(
+      userId,
+      {
+        accessToken: result.value.accessToken,
+        ...(result.value.refreshToken
+          ? { refreshToken: result.value.refreshToken }
+          : {}),
+        ...(result.value.expiresIn != null
+          ? { expiresAt: Date.now() + result.value.expiresIn * 1000 }
+          : {}),
+        ...(result.value.tokenType ? { tokenType: result.value.tokenType } : {}),
+      },
+      upstreamOf(context),
+    )
+    if (!saved.ok) {
+      sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
+      return
+    }
     sendJson(res, 200, {
-      accessToken: result.value.accessToken,
-      ...(result.value.refreshToken
-        ? { refreshToken: result.value.refreshToken }
-        : {}),
-      ...(result.value.expiresIn != null ? { expiresIn: result.value.expiresIn } : {}),
-      ...(result.value.tokenType ? { tokenType: result.value.tokenType } : {}),
+      connected: true,
+      displayName: saved.status.displayName ?? null,
+      hasPlus: saved.status.hasPlus === true,
+      uid: saved.status.uid ?? null,
     })
     return
   }
@@ -245,7 +269,8 @@ export async function handleYandexMusicProxy(
   }
 
   const service = createYandexSessionService(context.db, key)
-  const accessToken = service.accessToken(userId)
+  const oauthApp = createYandexOauthAppService(context.db, key)
+  let accessToken = service.accessToken(userId)
   if (!accessToken) {
     sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
     return
@@ -255,7 +280,7 @@ export async function handleYandexMusicProxy(
   const deadline = createUpstreamDeadline(context.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS)
   const limit = context.musicBodyLimit ?? MAX_MUSIC_UPSTREAM_BODY
   try {
-    const upstreamResponse = await withDeadline(
+    let upstreamResponse = await withDeadline(
       upstreamOf(context)(`${UPSTREAM_ORIGIN}${relative}${url.search}`, {
         method,
         headers: {
@@ -269,9 +294,60 @@ export async function handleYandexMusicProxy(
 
     if (upstreamResponse.status === 401) {
       void upstreamResponse.body?.cancel().catch(() => {})
-      service.invalidate(userId)
-      sendJson(res, 401, { error: 'YANDEX_AUTH_REQUIRED' })
-      return
+      const credentials = oauthApp.credentials(userId)
+      const refreshed = await service.tryRefresh(
+        userId,
+        credentials
+          ? {
+              clientId: credentials.clientId,
+              clientSecret: credentials.clientSecret,
+            }
+          : null,
+        oauthUpstreamForRefresh(context),
+      )
+      if (refreshed.ok) {
+        accessToken = refreshed.accessToken
+        upstreamResponse = await withDeadline(
+          upstreamOf(context)(`${UPSTREAM_ORIGIN}${relative}${url.search}`, {
+            method,
+            headers: {
+              Authorization: `OAuth ${accessToken}`,
+              Accept: 'application/json',
+            },
+            signal: deadline.signal,
+          }),
+          deadline,
+        )
+      } else if (
+        refreshed.fatal ||
+        refreshed.reason === 'NO_REFRESH_TOKEN' ||
+        refreshed.reason === 'OAUTH_APP_REQUIRED'
+      ) {
+        // Подтверждённый отзыв / истёкший access без возможности refresh.
+        service.invalidate(userId)
+        sendJson(res, 401, {
+          error: 'YANDEX_AUTH_REQUIRED',
+          reason: refreshed.fatal ? 'REVOKED' : 'EXPIRED',
+        })
+        return
+      } else {
+        // Временная/сетевая ошибка refresh — сессию не удаляем.
+        sendJson(res, 401, {
+          error: 'YANDEX_AUTH_REQUIRED',
+          soft: true,
+          reason: 'TEMPORARY',
+        })
+        return
+      }
+      if (upstreamResponse.status === 401) {
+        void upstreamResponse.body?.cancel().catch(() => {})
+        service.invalidate(userId)
+        sendJson(res, 401, {
+          error: 'YANDEX_AUTH_REQUIRED',
+          reason: 'REVOKED',
+        })
+        return
+      }
     }
 
     const payload = await withDeadline(
@@ -300,10 +376,15 @@ export async function handleYandexMusicProxy(
       sendJson(res, 504, { error: 'UPSTREAM_TIMEOUT' })
       return
     }
+    // Сетевой сбой upstream — не invalidate.
     sendJson(res, 502, { error: 'UPSTREAM' })
   } finally {
     deadline.stop()
   }
+}
+
+function oauthUpstreamForRefresh(context: YandexRouteContext): YandexUpstream {
+  return context.yandexUpstream ?? ((url, init) => fetch(url, init))
 }
 
 function yandexRelativePath(pathname: string): string | null {
