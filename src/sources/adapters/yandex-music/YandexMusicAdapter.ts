@@ -56,6 +56,15 @@ const TRACKS_KEY = 'libraryTracks'
 
 type PlaylistCache = Array<{ id: string; name: string; trackIds: string[] }>
 
+function waitUntilAborted(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => {
+    signal.addEventListener('abort', () => resolve(), { once: true })
+  })
+}
+
 const EMPTY_SYNC: YandexSyncMeta = {
   lastSyncedAt: null,
   trackCount: 0,
@@ -103,6 +112,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private pendingDevice: YandexDeviceCode | null = null
   private pendingDeviceExpiresAt: number | null = null
   private pendingDeviceStatus = 'Ожидаем подтверждения…'
+  private pendingDeviceError: 'expired' | 'denied' | null = null
   private oauthAppConfigured: boolean | null = null
   private authAbort: AbortController | null = null
   private bindGeneration = 0
@@ -120,13 +130,27 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       // Смена сессии во время OAuth: отменить poll, не переносить токен.
       this.authAbort?.abort()
       this.authAbort = null
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      this.clearPendingDevice()
       this.connected = false
       this.authHealth = 'ok'
       this.clearMemory()
       void this.bindAccount()
     })
+  }
+
+  private clearPendingDevice(): void {
+    this.pendingDevice = null
+    this.pendingDeviceExpiresAt = null
+    this.pendingDeviceStatus = 'Ожидаем подтверждения…'
+    this.pendingDeviceError = null
+  }
+
+  /** Только abort Device Flow — без delete connection / clear library. */
+  private async cancelLogin(): Promise<void> {
+    this.authAbort?.abort()
+    this.authAbort = null
+    this.clearPendingDevice()
+    pushYandexDevLog({ stage: 'auth', message: 'device flow cancelled' })
   }
 
   async initialize(): Promise<void> {
@@ -306,6 +330,9 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       logout: async () => {
         await this.logout()
       },
+      cancelLogin: async () => {
+        await this.cancelLogin()
+      },
       getStatus: async () => this.getConnectionStatus(),
       getProfile: async () => {
         await this.ready
@@ -337,9 +364,8 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     }
     this.authAbort?.abort()
     this.authAbort = new AbortController()
-    this.pendingDevice = null
-    this.pendingDeviceExpiresAt = null
-    this.pendingDeviceStatus = 'Запрашиваем код…'
+    this.clearPendingDevice()
+    this.pendingDeviceStatus = 'Готовим код…'
     this.authHealth = 'ok'
     pushYandexDevLog({ stage: 'auth', message: 'login started (device flow)' })
 
@@ -392,8 +418,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
 
       const currentUserId = useAuthStore.getState().user?.id ?? null
       if (!currentUserId || currentUserId !== loginUserId) {
-        this.pendingDevice = null
-        this.pendingDeviceExpiresAt = null
+        this.clearPendingDevice()
         this.connected = false
         throw Object.assign(
           new Error('Сессия Swipe Music сменилась во время OAuth'),
@@ -402,8 +427,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       }
 
       // Токены уже сохранены на backend в device/token; legacy PUT session не нужен.
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      this.clearPendingDevice()
       this.pendingDeviceStatus = 'Подключено'
       this.connected = true
       this.authHealth = 'ok'
@@ -430,16 +454,40 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       const { platformEventBus } = await import('../../../sdk/EventBus')
       platformEventBus.emit('SourceAuthenticated', { sourceId: SOURCE_ID })
     } catch (error) {
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      const code =
+        error instanceof Error
+          ? ((error as { code?: string }).code ?? null)
+          : null
+      const keepModal =
+        this.pendingDevice != null &&
+        (code === 'expired_token' ||
+          code === 'access_denied' ||
+          code === 'unknown_device_code' ||
+          code === 'device_code_reused')
+      if (keepModal && this.authAbort) {
+        this.pendingDeviceError =
+          code === 'access_denied' ? 'denied' : 'expired'
+        this.pendingDeviceStatus =
+          code === 'access_denied'
+            ? 'Вход не подтверждён'
+            : 'Код истёк'
+        this.pendingDeviceExpiresAt = Date.now()
+        // Держим модалку до Отмена / Получить новый код.
+        await waitUntilAborted(this.authAbort.signal)
+        this.clearPendingDevice()
+        throw Object.assign(new Error('Yandex OAuth aborted'), {
+          code: 'cancelled' as const,
+        })
+      }
+      this.clearPendingDevice()
       throw error
     }
   }
 
   private async logout(): Promise<void> {
     this.authAbort?.abort()
-    this.pendingDevice = null
-    this.pendingDeviceExpiresAt = null
+    this.authAbort = null
+    this.clearPendingDevice()
     this.connected = false
     this.authHealth = 'ok'
     await disconnectYandexAccount({
@@ -459,13 +507,18 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         status: 'syncing',
         title,
         description: 'Подтвердите вход в Яндексе',
-        severity: 'info',
-        actions: [{ id: 'logout', label: 'Отмена', variant: 'danger' }],
+        severity: this.pendingDeviceError ? 'warning' : 'info',
+        actions: [
+          { id: 'cancel_login', label: 'Отмена', variant: 'danger' },
+        ],
         deviceAuth: {
           userCode: this.pendingDevice.userCode,
           verificationUrl: this.pendingDevice.verificationUrl,
           expiresAt: this.pendingDeviceExpiresAt ?? Date.now(),
           statusMessage: this.pendingDeviceStatus,
+          ...(this.pendingDeviceError
+            ? { errorKind: this.pendingDeviceError }
+            : {}),
         },
       }
     }

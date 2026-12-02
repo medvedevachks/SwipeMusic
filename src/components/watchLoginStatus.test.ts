@@ -59,6 +59,12 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   }
 }
 
+test('cancel_login stays unlocked while login is pending', () => {
+  assert.equal(isProviderActionLocked('login', true, 'cancel_login'), false)
+  assert.equal(isProviderActionLocked('login', true, 'logout'), false)
+  assert.equal(isProviderActionLocked('login', true, 'sync'), true)
+})
+
 test('login pending publishes syncing descriptor with device code', async () => {
   let phase: Phase = 'idle'
   let settled = false

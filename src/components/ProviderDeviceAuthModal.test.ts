@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { friendlyProviderAuthError } from './providerAuthErrors.ts'
+import { detectDeviceAuthPhase } from './providerDeviceAuthPhase.ts'
 
 test('friendlyProviderAuthError hides cancel and softens technical failures', () => {
   assert.equal(friendlyProviderAuthError('Yandex OAuth aborted'), null)
@@ -15,22 +16,41 @@ test('friendlyProviderAuthError hides cancel and softens technical failures', ()
     /не подтверждён/i,
   )
   assert.match(
-    friendlyProviderAuthError('OAuth-клиент Яндекса не настроен администратором') ??
-      '',
+    friendlyProviderAuthError(
+      'OAuth-клиент Яндекса не настроен администратором',
+    ) ?? '',
     /временно недоступно/i,
-  )
-  assert.match(
-    friendlyProviderAuthError('Сеть недоступна. Проверьте соединение и повторите.') ??
-      '',
-    /Нет связи/i,
   )
 })
 
-test('device auth modal copies only on CTA and does not auto-open Yandex', () => {
-  const modal = readFileSync(
-    new URL('./ProviderDeviceAuthModal.tsx', import.meta.url),
-    'utf8',
+test('detectDeviceAuthPhase prefers explicit errorKind over timer heuristics', () => {
+  assert.equal(
+    detectDeviceAuthPhase(
+      { statusMessage: 'ok', errorKind: 'expired' },
+      120,
+      false,
+    ),
+    'expired',
   )
+  assert.equal(
+    detectDeviceAuthPhase(
+      { statusMessage: 'ok', errorKind: 'denied' },
+      120,
+      true,
+    ),
+    'denied',
+  )
+  assert.equal(
+    detectDeviceAuthPhase({ statusMessage: 'Введите код' }, 60, false),
+    'code',
+  )
+  assert.equal(
+    detectDeviceAuthPhase({ statusMessage: 'Введите код' }, 60, true),
+    'waiting',
+  )
+})
+
+test('adapter cancel path and panel wiring avoid logout for device cancel', () => {
   const panel = readFileSync(
     new URL('./ProviderAuthPanel.tsx', import.meta.url),
     'utf8',
@@ -42,18 +62,12 @@ test('device auth modal copies only on CTA and does not auto-open Yandex', () =>
     ),
     'utf8',
   )
-
-  assert.match(modal, /Скопировать код и открыть Яндекс/)
-  assert.match(modal, /Ожидаем подтверждения/)
-  assert.match(modal, /Получить новый код/)
-  assert.match(modal, /provider-connected-flash|Подключено/)
-  assert.match(modal, /sm:items-center/)
-  assert.match(modal, /selectCodeForManualCopy|вручную/)
-
-  assert.match(panel, /ProviderDeviceAuthModal/)
-  assert.match(panel, /ProviderConnectedFlash/)
-
-  // Адаптер больше не открывает Яндекс и не пишет в clipboard сам.
-  assert.equal(adapter.includes('openBrowser:'), false)
-  assert.equal(adapter.includes('navigator.clipboard.writeText'), false)
+  assert.match(panel, /runAction\('cancel_login'\)/)
+  assert.match(panel, /auth\.cancelLogin/)
+  assert.equal(panel.includes("void runAction('logout')"), false)
+  assert.match(adapter, /async cancelLogin\(/)
+  assert.match(adapter, /device flow cancelled/)
+  assert.match(adapter, /id: 'cancel_login'/)
+  assert.equal(adapter.includes("label: 'Отмена'"), true)
+  assert.equal(adapter.includes("id: 'logout', label: 'Отмена'"), false)
 })

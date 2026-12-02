@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ProviderDeviceAuthView } from '../sdk/types'
-
-type Phase = 'code' | 'waiting' | 'expired' | 'denied'
+import { openVerificationUrl } from './openVerificationUrl'
+import { detectDeviceAuthPhase } from './providerDeviceAuthPhase'
 
 type ProviderDeviceAuthModalProps = {
   deviceAuth: ProviderDeviceAuthView
@@ -14,25 +14,6 @@ function formatRemaining(totalSec: number): string {
   const minutes = Math.floor(safe / 60)
   const seconds = String(safe % 60).padStart(2, '0')
   return `${minutes}:${seconds}`
-}
-
-function detectPhase(
-  statusMessage: string,
-  remainingSec: number,
-  browserOpened: boolean,
-): Phase {
-  const lower = statusMessage.toLowerCase()
-  if (
-    remainingSec <= 0 ||
-    lower.includes('истёк') ||
-    lower.includes('недействителен')
-  ) {
-    return 'expired'
-  }
-  if (lower.includes('отклон')) {
-    return 'denied'
-  }
-  return browserOpened ? 'waiting' : 'code'
 }
 
 async function copyText(value: string): Promise<boolean> {
@@ -72,11 +53,7 @@ export function ProviderDeviceAuthModal({
     return () => window.clearInterval(id)
   }, [deviceAuth.expiresAt])
 
-  const phase = detectPhase(
-    deviceAuth.statusMessage,
-    remainingSec,
-    browserOpened,
-  )
+  const phase = detectDeviceAuthPhase(deviceAuth, remainingSec, browserOpened)
 
   const selectCodeForManualCopy = () => {
     const node = codeRef.current
@@ -93,27 +70,19 @@ export function ProviderDeviceAuthModal({
     selection.addRange(range)
   }
 
-  const copyAndOpen = async () => {
-    const ok = await copyText(deviceAuth.userCode)
-    setCopied(ok)
-    setManualCopy(!ok)
-    if (!ok) {
-      selectCodeForManualCopy()
-    }
-
-    // Не передаём noopener в features: иначе window.open всегда вернёт null
-    // даже при успешном открытии вкладки, и UI ошибочно покажет «не открылось».
-    let opened: Window | null = null
-    try {
-      opened = window.open(deviceAuth.verificationUrl, '_blank')
-      if (opened) {
-        opened.opener = null
-      }
-    } catch {
-      opened = null
-    }
+  /** Синхронно по клику: сначала open, потом async copy — иначе теряется user-gesture. */
+  const copyAndOpen = () => {
+    const { opened } = openVerificationUrl(deviceAuth.verificationUrl)
     setPopupBlocked(!opened)
     setBrowserOpened(true)
+
+    void copyText(deviceAuth.userCode).then((ok) => {
+      setCopied(ok)
+      setManualCopy(!ok)
+      if (!ok) {
+        selectCodeForManualCopy()
+      }
+    })
   }
 
   return (
@@ -154,7 +123,8 @@ export function ProviderDeviceAuthModal({
           </div>
           <button
             type="button"
-            className="rounded-lg px-2 py-1 text-sm text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+            className="rounded-lg px-2 py-1 text-sm font-medium text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+            data-testid="provider-device-cancel"
             onClick={onCancel}
           >
             Отмена
@@ -183,12 +153,15 @@ export function ProviderDeviceAuthModal({
               </p>
             ) : null}
             {popupBlocked && phase === 'waiting' ? (
-              <p className="mt-3 text-sm text-amber-700 dark:text-amber-400">
+              <p
+                className="mt-3 text-sm text-amber-700 dark:text-amber-400"
+                data-testid="provider-device-popup-blocked"
+              >
                 Окно Яндекса не открылось.{' '}
                 <a
                   href={deviceAuth.verificationUrl}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="font-medium underline underline-offset-2"
                 >
                   Открыть вручную
@@ -202,9 +175,7 @@ export function ProviderDeviceAuthModal({
                   type="button"
                   className="w-full rounded-xl bg-[var(--color-accent)] px-4 py-3 text-sm font-medium text-white"
                   data-testid="provider-device-copy-open"
-                  onClick={() => {
-                    void copyAndOpen()
-                  }}
+                  onClick={copyAndOpen}
                 >
                   Скопировать код и открыть Яндекс
                 </button>
@@ -229,9 +200,8 @@ export function ProviderDeviceAuthModal({
                 <button
                   type="button"
                   className="w-full rounded-xl border border-[var(--color-border)] px-4 py-2.5 text-sm font-medium text-[var(--color-fg)]"
-                  onClick={() => {
-                    void copyAndOpen()
-                  }}
+                  data-testid="provider-device-reopen"
+                  onClick={copyAndOpen}
                 >
                   Открыть Яндекс снова
                 </button>
@@ -240,6 +210,7 @@ export function ProviderDeviceAuthModal({
               <button
                 type="button"
                 className="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--color-muted)]"
+                data-testid="provider-device-cancel-secondary"
                 onClick={onCancel}
               >
                 Отменить
@@ -273,6 +244,7 @@ export function ProviderDeviceAuthModal({
             <button
               type="button"
               className="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--color-muted)]"
+              data-testid="provider-device-cancel-secondary"
               onClick={onCancel}
             >
               Отменить
@@ -299,6 +271,7 @@ export function ProviderDeviceAuthModal({
             <button
               type="button"
               className="w-full rounded-xl px-4 py-2.5 text-sm font-medium text-[var(--color-muted)]"
+              data-testid="provider-device-cancel-secondary"
               onClick={onCancel}
             >
               Отменить

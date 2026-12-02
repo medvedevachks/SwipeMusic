@@ -240,6 +240,17 @@ export function ProviderAuthPanel({
           await auth.logout()
           getPlayerManager().releaseDevice(pluginId)
           break
+        case 'cancel_login':
+          if (previousAction === 'login') {
+            suppressLoginError.current = true
+          }
+          // Только abort Device Flow — без disconnect / очистки библиотеки.
+          if (auth.cancelLogin) {
+            await auth.cancelLogin()
+          } else {
+            await auth.logout()
+          }
+          break
         case 'sync': {
           const syncAction = state.descriptor?.actions.find(
             (item) => item.id === 'sync',
@@ -441,19 +452,21 @@ export function ProviderAuthPanel({
 
       {descriptor.deviceAuth ? (
         <ProviderDeviceAuthModal
-          key={descriptor.deviceAuth.userCode}
+          key={`${descriptor.deviceAuth.userCode}:${descriptor.deviceAuth.errorKind ?? 'ok'}`}
           deviceAuth={descriptor.deviceAuth}
           onCancel={() => {
-            void runAction('logout')
+            void runAction('cancel_login')
           }}
           onRetry={() => {
             void (async () => {
               suppressLoginError.current = true
               try {
                 const auth = resolveAuth()
-                await auth?.logout()
+                if (auth?.cancelLogin) {
+                  await auth.cancelLogin()
+                }
               } catch {
-                // Повтор важнее ошибки отмены.
+                // Повтор важнее ошибки отмены Device Flow.
               }
               suppressLoginError.current = false
               await runAction('login')
