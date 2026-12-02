@@ -65,9 +65,24 @@ test('adapter cancel path and panel wiring avoid logout for device cancel', () =
   assert.match(panel, /runAction\('cancel_login'\)/)
   assert.match(panel, /auth\.cancelLogin/)
   assert.equal(panel.includes("void runAction('logout')"), false)
+  assert.equal(panel.includes('await auth.logout()'), true) // disconnect only
+  assert.match(panel, /case 'cancel_login':[\s\S]*?await auth\.cancelLogin\(\)/)
+  assert.equal(
+    /case 'cancel_login':[\s\S]*?auth\.logout\(\)/.test(panel),
+    false,
+  )
   assert.match(adapter, /async cancelLogin\(/)
   assert.match(adapter, /device flow cancelled/)
+  assert.match(adapter, /loginGeneration/)
   assert.match(adapter, /id: 'cancel_login'/)
   assert.equal(adapter.includes("label: 'Отмена'"), true)
   assert.equal(adapter.includes("id: 'logout', label: 'Отмена'"), false)
+
+  const cancelBody = adapter.slice(
+    adapter.indexOf('private async cancelLogin'),
+    adapter.indexOf('async initialize'),
+  )
+  assert.equal(cancelBody.includes('disconnectYandexAccount'), false)
+  assert.equal(cancelBody.includes('clearStoredLibrary'), false)
+  assert.equal(cancelBody.includes('deleteYandexConnection'), false)
 })

@@ -244,12 +244,11 @@ export function ProviderAuthPanel({
           if (previousAction === 'login') {
             suppressLoginError.current = true
           }
-          // Только abort Device Flow — без disconnect / очистки библиотеки.
-          if (auth.cancelLogin) {
-            await auth.cancelLogin()
-          } else {
-            await auth.logout()
+          // Только abort Device Flow — никогда не logout/disconnect.
+          if (!auth.cancelLogin) {
+            break
           }
+          await auth.cancelLogin()
           break
         case 'sync': {
           const syncAction = state.descriptor?.actions.find(
