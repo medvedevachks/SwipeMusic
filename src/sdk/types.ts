@@ -117,6 +117,7 @@ export type ProviderSetupDescriptor = {
 export type ProviderStatusActionId =
   | 'login'
   | 'logout'
+  | 'cancel_login'
   | 'sync'
   | 'reconnect_device'
 
@@ -140,6 +141,8 @@ export type ProviderDeviceAuthView = {
   verificationUrl: string
   expiresAt: number
   statusMessage: string
+  /** Явная ошибка Device Flow — модалка остаётся с повтором. */
+  errorKind?: 'expired' | 'denied'
 }
 
 /**
@@ -166,6 +169,10 @@ export type AuthenticationProvider = {
   isAuthenticated(): Promise<boolean>
   login(): Promise<void>
   logout(): Promise<void>
+  /**
+   * Отмена текущего Device Flow / login без disconnect и очистки библиотеки.
+   */
+  cancelLogin?(): Promise<void>
   /**
    * Единый статус для /sources.
    * UI не читает env и не проверяет имя провайдера.

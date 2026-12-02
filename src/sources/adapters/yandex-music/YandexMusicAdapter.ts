@@ -46,6 +46,10 @@ import type {
   YandexDeviceCode,
   YandexSyncMeta,
 } from './types'
+import {
+  DeviceLoginGeneration,
+  waitUntilAborted,
+} from './deviceLoginGeneration'
 
 const SOURCE_ID = 'yandex-music'
 const SESSION_KEY = 'authSession'
@@ -103,8 +107,10 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
   private pendingDevice: YandexDeviceCode | null = null
   private pendingDeviceExpiresAt: number | null = null
   private pendingDeviceStatus = 'Ожидаем подтверждения…'
+  private pendingDeviceError: 'expired' | 'denied' | null = null
   private oauthAppConfigured: boolean | null = null
   private authAbort: AbortController | null = null
+  private readonly loginGeneration = new DeviceLoginGeneration()
   private bindGeneration = 0
   private unsubscribeAuth: (() => void) | null = null
 
@@ -118,15 +124,31 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         return
       }
       // Смена сессии во время OAuth: отменить poll, не переносить токен.
+      this.loginGeneration.invalidate()
       this.authAbort?.abort()
       this.authAbort = null
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      this.clearPendingDevice()
       this.connected = false
       this.authHealth = 'ok'
       this.clearMemory()
       void this.bindAccount()
     })
+  }
+
+  private clearPendingDevice(): void {
+    this.pendingDevice = null
+    this.pendingDeviceExpiresAt = null
+    this.pendingDeviceStatus = 'Ожидаем подтверждения…'
+    this.pendingDeviceError = null
+  }
+
+  /** Только abort Device Flow — без delete connection / clear library. */
+  private async cancelLogin(): Promise<void> {
+    this.loginGeneration.invalidate()
+    this.authAbort?.abort()
+    this.authAbort = null
+    this.clearPendingDevice()
+    pushYandexDevLog({ stage: 'auth', message: 'device flow cancelled' })
   }
 
   async initialize(): Promise<void> {
@@ -306,6 +328,9 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       logout: async () => {
         await this.logout()
       },
+      cancelLogin: async () => {
+        await this.cancelLogin()
+      },
       getStatus: async () => this.getConnectionStatus(),
       getProfile: async () => {
         await this.ready
@@ -335,13 +360,16 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
     if (!loginUserId) {
       throw new Error('Нужна сессия Swipe Music')
     }
+    const attemptId = this.loginGeneration.begin()
     this.authAbort?.abort()
-    this.authAbort = new AbortController()
-    this.pendingDevice = null
-    this.pendingDeviceExpiresAt = null
-    this.pendingDeviceStatus = 'Запрашиваем код…'
+    const abort = new AbortController()
+    this.authAbort = abort
+    this.clearPendingDevice()
+    this.pendingDeviceStatus = 'Готовим код…'
     this.authHealth = 'ok'
     pushYandexDevLog({ stage: 'auth', message: 'login started (device flow)' })
+
+    const isCurrent = () => this.loginGeneration.isCurrent(attemptId)
 
     try {
       const { readYandexOauthApp } = await import('./oauthAppClient')
@@ -366,15 +394,22 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         // Если статус oauth-app не прочитать — device/code вернёт OAUTH_APP_REQUIRED.
       }
 
+      // Браузер и буфер обмена — только из UI по нажатию кнопки (не автоматически).
       const connected = await runYandexDeviceAuth({
-        signal: this.authAbort.signal,
+        signal: abort.signal,
         onCode: (code) => {
+          if (!isCurrent()) {
+            return
+          }
           this.pendingDevice = code
           this.pendingDeviceExpiresAt = Date.now() + code.expiresIn * 1000
-          this.pendingDeviceStatus = 'Ожидаем подтверждения…'
-          void navigator.clipboard.writeText(code.userCode).catch(() => undefined)
+          this.pendingDeviceStatus = 'Введите код в Яндексе'
+          this.pendingDeviceError = null
         },
         onStatus: (event) => {
+          if (!isCurrent()) {
+            return
+          }
           this.pendingDeviceStatus = event.message
           if (event.expiresAt) {
             this.pendingDeviceExpiresAt = event.expiresAt
@@ -388,18 +423,17 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
             }
           }
         },
-        openBrowser: (url) => {
-          const opened = window.open(url, '_blank', 'noopener,noreferrer')
-          if (!opened) {
-            void navigator.clipboard.writeText(url).catch(() => undefined)
-          }
-        },
       })
+
+      if (!isCurrent()) {
+        throw Object.assign(new Error('Yandex OAuth aborted'), {
+          code: 'cancelled' as const,
+        })
+      }
 
       const currentUserId = useAuthStore.getState().user?.id ?? null
       if (!currentUserId || currentUserId !== loginUserId) {
-        this.pendingDevice = null
-        this.pendingDeviceExpiresAt = null
+        this.clearPendingDevice()
         this.connected = false
         throw Object.assign(
           new Error('Сессия Swipe Music сменилась во время OAuth'),
@@ -408,8 +442,7 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       }
 
       // Токены уже сохранены на backend в device/token; legacy PUT session не нужен.
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      this.clearPendingDevice()
       this.pendingDeviceStatus = 'Подключено'
       this.connected = true
       this.authHealth = 'ok'
@@ -436,16 +469,54 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       const { platformEventBus } = await import('../../../sdk/EventBus')
       platformEventBus.emit('SourceAuthenticated', { sourceId: SOURCE_ID })
     } catch (error) {
-      this.pendingDevice = null
-      this.pendingDeviceExpiresAt = null
+      const code =
+        error instanceof Error
+          ? ((error as { code?: string }).code ?? null)
+          : null
+      if (code === 'cancelled' || !isCurrent()) {
+        if (isCurrent()) {
+          this.clearPendingDevice()
+        }
+        throw Object.assign(new Error('Yandex OAuth aborted'), {
+          code: 'cancelled' as const,
+        })
+      }
+      const keepModal =
+        this.pendingDevice != null &&
+        (code === 'expired_token' ||
+          code === 'access_denied' ||
+          code === 'unknown_device_code' ||
+          code === 'device_code_reused')
+      if (keepModal) {
+        this.pendingDeviceError =
+          code === 'access_denied' ? 'denied' : 'expired'
+        this.pendingDeviceStatus =
+          code === 'access_denied'
+            ? 'Вход не подтверждён'
+            : 'Код истёк'
+        this.pendingDeviceExpiresAt = Date.now()
+        // Держим модалку до Отмена / Получить новый код.
+        await waitUntilAborted(abort.signal)
+        // Старый abort после Retry не должен стереть новый код.
+        if (isCurrent()) {
+          this.clearPendingDevice()
+        }
+        throw Object.assign(new Error('Yandex OAuth aborted'), {
+          code: 'cancelled' as const,
+        })
+      }
+      if (isCurrent()) {
+        this.clearPendingDevice()
+      }
       throw error
     }
   }
 
   private async logout(): Promise<void> {
+    this.loginGeneration.invalidate()
     this.authAbort?.abort()
-    this.pendingDevice = null
-    this.pendingDeviceExpiresAt = null
+    this.authAbort = null
+    this.clearPendingDevice()
     this.connected = false
     this.authHealth = 'ok'
     await disconnectYandexAccount({
@@ -464,18 +535,19 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       return {
         status: 'syncing',
         title,
-        description: this.pendingDeviceStatus,
-        severity: 'info',
-        actions: [{ id: 'logout', label: 'Отмена', variant: 'danger' }],
-        details: [
-          { label: 'Code', value: this.pendingDevice.userCode },
-          { label: 'URL', value: this.pendingDevice.verificationUrl },
+        description: 'Подтвердите вход в Яндексе',
+        severity: this.pendingDeviceError ? 'warning' : 'info',
+        actions: [
+          { id: 'cancel_login', label: 'Отмена', variant: 'danger' },
         ],
         deviceAuth: {
           userCode: this.pendingDevice.userCode,
           verificationUrl: this.pendingDevice.verificationUrl,
           expiresAt: this.pendingDeviceExpiresAt ?? Date.now(),
           statusMessage: this.pendingDeviceStatus,
+          ...(this.pendingDeviceError
+            ? { errorKind: this.pendingDeviceError }
+            : {}),
         },
       }
     }
@@ -506,13 +578,13 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         title,
         description: reauth
           ? this.authHealth === 'revoked'
-            ? 'Доступ Яндекса отозван — подключите снова'
+            ? 'Доступ отозван — подключите Яндекс снова'
             : this.authHealth === 'reauth'
-              ? 'Нужно подключить Яндекс снова (токен недействителен)'
+              ? 'Нужно подключить Яндекс снова'
               : 'Срок доступа истёк — подключите снова'
           : needsApp
-            ? 'Укажите client_id в настройках'
-            : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
+            ? 'Подключение Яндекса временно недоступно'
+            : 'Нажмите «Подключить» — покажем код для входа в Яндекс.',
         severity: reauth || needsApp ? 'warning' : 'neutral',
         actions: [
           {
@@ -521,22 +593,23 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
             variant: 'primary',
             disabled: needsApp,
             hint: needsApp
-              ? 'Сначала сохраните client_id и client_secret ниже'
+              ? 'Попробуйте позже или обратитесь к администратору'
               : undefined,
           },
         ],
         setup: reauth
           ? undefined
           : {
-              title: 'Yandex OAuth Device Flow',
+              title: 'Как подключить',
               description:
-                'client_id и client_secret хранятся в защищённой БД вашего аккаунта Swipe Music. Секрет не попадает в браузер при опросе токена.',
+                'Мы покажем короткий код. Его нужно подтвердить в Яндексе.',
               steps: [
-                { title: 'Сохраните client_id и client_secret' },
                 { title: 'Нажмите «Подключить»' },
                 {
-                  title:
-                    'Откройте ссылку Яндекса, введите код и подтвердите доступ',
+                  title: 'Скопируйте код и откройте Яндекс',
+                },
+                {
+                  title: 'Подтвердите вход — окно закроется само',
                 },
               ],
             },

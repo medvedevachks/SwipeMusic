@@ -14,7 +14,10 @@ export function isProviderActionLocked(
   if (!busy) {
     return false
   }
-  return !(pendingAction === 'login' && actionId === 'logout')
+  return !(
+    pendingAction === 'login' &&
+    (actionId === 'logout' || actionId === 'cancel_login')
+  )
 }
 
 function defaultSleep(ms: number): Promise<void> {
