@@ -12,7 +12,11 @@ import {
 import { getPlayerManager } from '../services/audioPlayer'
 import { sourceManager } from '../sources'
 import { ProviderSupportBadge } from './ProviderSupportBadge'
-import type { ProviderDeviceAuthView } from '../sdk/types'
+import {
+  ProviderConnectedFlash,
+  ProviderDeviceAuthModal,
+} from './ProviderDeviceAuthModal'
+import { friendlyProviderAuthError } from './providerAuthErrors'
 import {
   isProviderActionLocked,
   watchLoginStatus,
@@ -24,70 +28,6 @@ type ProviderAuthPanelProps = {
   name: string
   /** Уведомление о смене статуса (например, скрыть OAuth-форму при Connected). */
   onStatusChange?: (descriptor: ProviderStatusDescriptor) => void
-}
-
-function DeviceAuthPanel({ deviceAuth }: { deviceAuth: ProviderDeviceAuthView }) {
-  const [remainingSec, setRemainingSec] = useState(() =>
-    Math.max(0, Math.ceil((deviceAuth.expiresAt - Date.now()) / 1000)),
-  )
-
-  useEffect(() => {
-    const tick = () => {
-      setRemainingSec(
-        Math.max(0, Math.ceil((deviceAuth.expiresAt - Date.now()) / 1000)),
-      )
-    }
-    tick()
-    const id = window.setInterval(tick, 1000)
-    return () => window.clearInterval(id)
-  }, [deviceAuth.expiresAt])
-
-  const minutes = Math.floor(remainingSec / 60)
-  const seconds = String(remainingSec % 60).padStart(2, '0')
-
-  return (
-    <div
-      className="space-y-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4"
-      data-testid="provider-device-auth"
-    >
-      <p className="text-sm text-[var(--color-muted)]">
-        Откройте ссылку, введите код и подтвердите доступ
-      </p>
-      <p
-        className="font-display text-center text-3xl font-semibold tracking-[0.2em] text-[var(--color-fg)]"
-        data-testid="provider-device-user-code"
-      >
-        {deviceAuth.userCode}
-      </p>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <a
-          href={deviceAuth.verificationUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="font-medium text-[var(--color-accent)] underline-offset-2 hover:underline"
-        >
-          {deviceAuth.verificationUrl}
-        </a>
-        <button
-          type="button"
-          className="rounded-lg border border-[var(--color-border)] px-2.5 py-1.5 text-xs"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(deviceAuth.verificationUrl)
-              .catch(() => undefined)
-          }}
-        >
-          Копировать ссылку
-        </button>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[var(--color-muted)]">
-        <span data-testid="provider-device-status">{deviceAuth.statusMessage}</span>
-        <span data-testid="provider-device-timer">
-          Осталось {minutes}:{seconds}
-        </span>
-      </div>
-    </div>
-  )
 }
 
 type PanelState = {
@@ -192,8 +132,10 @@ export function ProviderAuthPanel({
     actionError: null,
     pendingAction: null,
   })
+  const [connectedFlash, setConnectedFlash] = useState(false)
   const pendingActionRef = useRef<ProviderStatusActionId | null>(null)
   const suppressLoginError = useRef(false)
+  const sawDeviceAuth = useRef(false)
 
   const resolveAuth = useCallback((): AuthenticationProvider | null => {
     return pluginRegistry.getAuthenticationProvider(pluginId)
@@ -326,11 +268,14 @@ export function ProviderAuthPanel({
         return
       }
       pendingActionRef.current = null
+      const raw =
+        error instanceof Error ? error.message : String(error)
+      const friendly = friendlyProviderAuthError(raw)
       setState((prev) => ({
         ...prev,
         busy: false,
         pendingAction: null,
-        actionError: error instanceof Error ? error.message : String(error),
+        actionError: friendly,
       }))
       return
     }
@@ -347,6 +292,31 @@ export function ProviderAuthPanel({
     : null
   const supportLevel = manifest?.supportLevel ?? 'official'
   const supportDescription = manifest?.supportDescription
+
+  useEffect(() => {
+    if (descriptor?.deviceAuth) {
+      sawDeviceAuth.current = true
+      return
+    }
+    if (
+      !sawDeviceAuth.current ||
+      !descriptor ||
+      !isProviderConnectedStatus(descriptor.status)
+    ) {
+      return
+    }
+    sawDeviceAuth.current = false
+    const show = window.setTimeout(() => {
+      setConnectedFlash(true)
+    }, 0)
+    const hide = window.setTimeout(() => {
+      setConnectedFlash(false)
+    }, 1600)
+    return () => {
+      window.clearTimeout(show)
+      window.clearTimeout(hide)
+    }
+  }, [descriptor])
 
   if (!descriptor) {
     return (
@@ -365,7 +335,10 @@ export function ProviderAuthPanel({
     )
   }
 
-  const setup = descriptor.setup
+  const setup = descriptor.deviceAuth ? undefined : descriptor.setup
+  const showInlineDetails =
+    !descriptor.deviceAuth &&
+    Boolean(descriptor.details && descriptor.details.length > 0)
 
   return (
     <section className="space-y-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
@@ -380,7 +353,9 @@ export function ProviderAuthPanel({
           <p className="text-xs text-[var(--color-muted)]">{supportDescription}</p>
         ) : null}
         <p className={`text-sm ${severityClass(descriptor.severity)}`}>
-          {descriptor.description}
+          {descriptor.deviceAuth
+            ? 'Следуйте шагам в окне подключения'
+            : descriptor.description}
         </p>
       </div>
 
@@ -421,11 +396,9 @@ export function ProviderAuthPanel({
         </div>
       ) : null}
 
-      {descriptor.deviceAuth ? (
-        <DeviceAuthPanel deviceAuth={descriptor.deviceAuth} />
-      ) : descriptor.details && descriptor.details.length > 0 ? (
+      {showInlineDetails ? (
         <ul className="space-y-1 text-xs text-[var(--color-muted)]">
-          {descriptor.details.map((detail) => (
+          {descriptor.details?.map((detail) => (
             <li key={detail.label}>
               {detail.label}: {detail.value}
             </li>
@@ -439,7 +412,7 @@ export function ProviderAuthPanel({
         </p>
       ) : null}
 
-      {descriptor.actions.length > 0 ? (
+      {!descriptor.deviceAuth && descriptor.actions.length > 0 ? (
         <div className="flex flex-wrap items-start gap-3">
           {descriptor.actions.map((action) => (
             <div key={action.id} className="flex max-w-full flex-col gap-1">
@@ -465,6 +438,31 @@ export function ProviderAuthPanel({
           ))}
         </div>
       ) : null}
+
+      {descriptor.deviceAuth ? (
+        <ProviderDeviceAuthModal
+          key={descriptor.deviceAuth.userCode}
+          deviceAuth={descriptor.deviceAuth}
+          onCancel={() => {
+            void runAction('logout')
+          }}
+          onRetry={() => {
+            void (async () => {
+              suppressLoginError.current = true
+              try {
+                const auth = resolveAuth()
+                await auth?.logout()
+              } catch {
+                // Повтор важнее ошибки отмены.
+              }
+              suppressLoginError.current = false
+              await runAction('login')
+            })()
+          }}
+        />
+      ) : null}
+
+      <ProviderConnectedFlash open={connectedFlash} />
     </section>
   )
 }

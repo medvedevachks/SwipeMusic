@@ -366,13 +366,13 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         // Если статус oauth-app не прочитать — device/code вернёт OAUTH_APP_REQUIRED.
       }
 
+      // Браузер и буфер обмена — только из UI по нажатию кнопки (не автоматически).
       const connected = await runYandexDeviceAuth({
         signal: this.authAbort.signal,
         onCode: (code) => {
           this.pendingDevice = code
           this.pendingDeviceExpiresAt = Date.now() + code.expiresIn * 1000
-          this.pendingDeviceStatus = 'Ожидаем подтверждения…'
-          void navigator.clipboard.writeText(code.userCode).catch(() => undefined)
+          this.pendingDeviceStatus = 'Введите код в Яндексе'
         },
         onStatus: (event) => {
           this.pendingDeviceStatus = event.message
@@ -386,12 +386,6 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
               verificationUrl:
                 event.verificationUrl ?? this.pendingDevice.verificationUrl,
             }
-          }
-        },
-        openBrowser: (url) => {
-          const opened = window.open(url, '_blank', 'noopener,noreferrer')
-          if (!opened) {
-            void navigator.clipboard.writeText(url).catch(() => undefined)
           }
         },
       })
@@ -464,13 +458,9 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
       return {
         status: 'syncing',
         title,
-        description: this.pendingDeviceStatus,
+        description: 'Подтвердите вход в Яндексе',
         severity: 'info',
         actions: [{ id: 'logout', label: 'Отмена', variant: 'danger' }],
-        details: [
-          { label: 'Code', value: this.pendingDevice.userCode },
-          { label: 'URL', value: this.pendingDevice.verificationUrl },
-        ],
         deviceAuth: {
           userCode: this.pendingDevice.userCode,
           verificationUrl: this.pendingDevice.verificationUrl,
@@ -506,13 +496,13 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         title,
         description: reauth
           ? this.authHealth === 'revoked'
-            ? 'Доступ Яндекса отозван — подключите снова'
+            ? 'Доступ отозван — подключите Яндекс снова'
             : this.authHealth === 'reauth'
-              ? 'Нужно подключить Яндекс снова (токен недействителен)'
+              ? 'Нужно подключить Яндекс снова'
               : 'Срок доступа истёк — подключите снова'
           : needsApp
-            ? 'Укажите client_id в настройках'
-            : 'Нажмите «Подключить» — откроется код для входа в Яндекс.',
+            ? 'Подключение Яндекса временно недоступно'
+            : 'Нажмите «Подключить» — покажем код для входа в Яндекс.',
         severity: reauth || needsApp ? 'warning' : 'neutral',
         actions: [
           {
@@ -521,22 +511,23 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
             variant: 'primary',
             disabled: needsApp,
             hint: needsApp
-              ? 'Сначала сохраните client_id и client_secret ниже'
+              ? 'Попробуйте позже или обратитесь к администратору'
               : undefined,
           },
         ],
         setup: reauth
           ? undefined
           : {
-              title: 'Yandex OAuth Device Flow',
+              title: 'Как подключить',
               description:
-                'client_id и client_secret хранятся в защищённой БД вашего аккаунта Swipe Music. Секрет не попадает в браузер при опросе токена.',
+                'Мы покажем короткий код. Его нужно подтвердить в Яндексе.',
               steps: [
-                { title: 'Сохраните client_id и client_secret' },
                 { title: 'Нажмите «Подключить»' },
                 {
-                  title:
-                    'Откройте ссылку Яндекса, введите код и подтвердите доступ',
+                  title: 'Скопируйте код и откройте Яндекс',
+                },
+                {
+                  title: 'Подтвердите вход — окно закроется само',
                 },
               ],
             },

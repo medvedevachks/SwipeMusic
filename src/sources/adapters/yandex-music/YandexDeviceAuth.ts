@@ -393,18 +393,19 @@ export class YandexDeviceAuth {
     try {
       options?.onStatus?.({
         status: 'requesting_code',
-        message: 'Запрашиваем код…',
+        message: 'Готовим код…',
       })
       const code = await this.requestDeviceCode(this.abort.signal)
       options?.onCode?.(code)
       options?.onStatus?.({
         status: 'authorization_pending',
-        message: 'Ожидаем подтверждения…',
+        message: 'Введите код в Яндексе',
         userCode: code.userCode,
         verificationUrl: code.verificationUrl,
         expiresAt: Date.now() + code.expiresIn * 1000,
         intervalMs: code.intervalSec * 1000,
       })
+      // openBrowser только если UI явно передал callback (по умолчанию не открываем).
       try {
         options?.openBrowser?.(code.verificationUrl)
       } catch {
