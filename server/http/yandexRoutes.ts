@@ -221,6 +221,7 @@ export async function handleYandexProviderRequest(
       userId,
       {
         accessToken: result.value.accessToken,
+        oauthClientId: result.value.oauthClientId,
         ...(result.value.refreshToken
           ? { refreshToken: result.value.refreshToken }
           : {}),
@@ -347,7 +348,8 @@ export async function handleYandexMusicProxy(
 
     if (upstreamResponse.status === 401) {
       void upstreamResponse.body?.cancel().catch(() => {})
-      const credentials = oauthApp.credentials(userId)
+      const boundClientId = service.readSession(userId)?.oauthClientId
+      const credentials = oauthApp.credentialsForRefresh(userId, boundClientId)
       const refreshed = await service.tryRefresh(
         userId,
         credentials
@@ -372,7 +374,7 @@ export async function handleYandexMusicProxy(
           deadline,
         )
       } else if (refreshed.fatal) {
-        // Яндекс отверг refresh (invalid_grant и т.п.) — подтверждённый отзыв.
+        // Только invalid_grant — подтверждённый отзыв refresh_token.
         service.invalidate(userId)
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',
@@ -381,9 +383,11 @@ export async function handleYandexMusicProxy(
         return
       } else if (
         refreshed.reason === 'NO_REFRESH_TOKEN' ||
-        refreshed.reason === 'OAUTH_APP_REQUIRED'
+        refreshed.reason === 'OAUTH_APP_REQUIRED' ||
+        refreshed.reason === 'invalid_client' ||
+        refreshed.reason === 'unauthorized_client'
       ) {
-        // Нет refresh ≠ отзыв доступа. Сессию не стираем; UI просит переподключить.
+        // Нет подходящего OAuth-клиента / нет refresh ≠ стирать подключение.
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',
           soft: true,

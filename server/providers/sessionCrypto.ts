@@ -8,6 +8,11 @@ export type StoredProviderSession = {
   displayName: string | null
   hasPlus: boolean
   uid: number | null
+  /**
+   * client_id OAuth-приложения, которым выдан токен.
+   * Старые сессии без поля читаются как undefined (миграция).
+   */
+  oauthClientId?: string
 }
 
 type Envelope = {
@@ -101,5 +106,8 @@ function parseStoredSession(value: unknown): StoredProviderSession | null {
     displayName: typeof record.displayName === 'string' ? record.displayName : null,
     hasPlus: record.hasPlus === true,
     uid: typeof record.uid === 'number' && Number.isFinite(record.uid) ? record.uid : null,
+    ...(typeof record.oauthClientId === 'string' && record.oauthClientId.trim()
+      ? { oauthClientId: record.oauthClientId.trim() }
+      : {}),
   }
 }

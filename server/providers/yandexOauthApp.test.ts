@@ -33,8 +33,15 @@ const config = loadConfig({
 })
 
 const calls: Array<{ url: string; body: string }> = []
-let tokenMode: 'pending' | 'slow' | 'denied' | 'expired' | 'success' | 'network' =
-  'pending'
+let tokenMode:
+  | 'pending'
+  | 'slow'
+  | 'denied'
+  | 'expired'
+  | 'success'
+  | 'network'
+  | 'invalid_client'
+  | 'invalid_grant' = 'pending'
 /** Поведение music API для soft-401 / refresh сценариев. */
 let musicMode: 'ok' | 'unauthorized' | 'unauthorized-then-ok' = 'ok'
 let musicUnauthorizedHits = 0
@@ -126,6 +133,18 @@ const yandexUpstream: YandexUpstream = async (url, init) => {
     if (body.includes('grant_type=refresh_token')) {
       if (tokenMode === 'network') {
         throw new Error('network down')
+      }
+      if (tokenMode === 'invalid_client') {
+        return new Response(JSON.stringify({ error: 'invalid_client' }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (tokenMode === 'invalid_grant') {
+        return new Response(JSON.stringify({ error: 'invalid_grant' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        })
       }
       return new Response(
         JSON.stringify({
@@ -769,4 +788,37 @@ test('401 without refresh is REAUTH_REQUIRED and does not wipe session', async (
   // Нет refresh ≠ отзыв: серверная сессия сохраняется.
   const after = await api('/api/me/providers/yandex/status', { cookie })
   assert.equal(after.body.connected, true)
+})
+
+test('refresh invalid_client keeps session; invalid_grant revokes', async () => {
+  const softCookie = await sessionCookie()
+  await connectDevice(softCookie)
+  musicMode = 'unauthorized'
+  tokenMode = 'invalid_client'
+  const soft = await api('/api/yandex-music/account/status', { cookie: softCookie })
+  assert.equal(soft.status, 401)
+  assert.equal(soft.body.error, 'YANDEX_AUTH_REQUIRED')
+  assert.equal(soft.body.soft, true)
+  assert.equal(soft.body.reason, 'REAUTH_REQUIRED')
+  const softStatus = await api('/api/me/providers/yandex/status', {
+    cookie: softCookie,
+  })
+  assert.equal(softStatus.body.connected, true)
+  assert.equal(softStatus.body.displayName, 'Device User')
+
+  const fatalCookie = await sessionCookie()
+  await connectDevice(fatalCookie)
+  musicMode = 'unauthorized'
+  tokenMode = 'invalid_grant'
+  const revoked = await api('/api/yandex-music/account/status', {
+    cookie: fatalCookie,
+  })
+  assert.equal(revoked.status, 401)
+  assert.equal(revoked.body.error, 'YANDEX_AUTH_REQUIRED')
+  assert.equal(revoked.body.reason, 'REVOKED')
+  assert.equal(revoked.body.soft, undefined)
+  const fatalStatus = await api('/api/me/providers/yandex/status', {
+    cookie: fatalCookie,
+  })
+  assert.equal(fatalStatus.body.connected, false)
 })

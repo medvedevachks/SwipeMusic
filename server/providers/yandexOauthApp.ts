@@ -315,6 +315,34 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
       return readSharedCredentials()
     },
 
+    /**
+     * Credentials для refresh: строго по oauthClientId сессии.
+     * Старые сессии без привязки → legacy per-user, иначе shared.
+     * Не подставляем «чужой» клиент, если client_id известен, но секрета нет.
+     */
+    credentialsForRefresh(
+      userId: string,
+      oauthClientId?: string | null,
+    ): StoredOauthAppCredentials | null {
+      const shared = readSharedCredentials()
+      const legacy = readLegacyUserCredentials(userId)
+      const bound = typeof oauthClientId === 'string' ? oauthClientId.trim() : ''
+      if (bound) {
+        if (shared && shared.clientId === bound) {
+          return shared
+        }
+        if (legacy && legacy.clientId === bound) {
+          return legacy
+        }
+        return null
+      }
+      // Миграция: токен мог быть выдан per-user клиентом до shared.
+      if (legacy) {
+        return legacy
+      }
+      return shared
+    },
+
     async requestDeviceCode(
       userId: string,
       sessionId: string,
@@ -421,6 +449,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           ok: true
           value: {
             accessToken: string
+            oauthClientId: string
             refreshToken?: string
             expiresIn?: number
             tokenType?: string
@@ -551,6 +580,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           ok: true,
           value: {
             accessToken: data.access_token,
+            oauthClientId: credentials.clientId,
             ...(typeof data.refresh_token === 'string'
               ? { refreshToken: data.refresh_token }
               : {}),

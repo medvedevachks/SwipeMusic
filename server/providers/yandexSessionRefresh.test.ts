@@ -138,4 +138,70 @@ test('tryRefresh: network error is soft; invalid_grant is fatal; success rotates
     assert.equal(ok.accessToken, 'new-access')
   }
   assert.equal(service.accessToken(okId), 'new-access')
+  assert.equal(service.readSession(okId)?.oauthClientId, 'id')
+})
+
+test('save binds oauthClientId; old sessions without it still decrypt', async () => {
+  const service = createYandexSessionService(db, key)
+  const boundId = 'user-oauth-bound'
+  ensureUser(boundId)
+  await service.save(
+    boundId,
+    {
+      accessToken: 'access-bound',
+      refreshToken: 'refresh-bound',
+      oauthClientId: 'legacy-client',
+    },
+    profileUpstream,
+  )
+  assert.equal(service.readSession(boundId)?.oauthClientId, 'legacy-client')
+
+  const legacyId = 'user-oauth-unbound'
+  ensureUser(legacyId)
+  await service.save(
+    legacyId,
+    { accessToken: 'access-old', refreshToken: 'refresh-old' },
+    profileUpstream,
+  )
+  const unbound = service.readSession(legacyId)
+  assert.ok(unbound)
+  assert.equal(unbound.oauthClientId, undefined)
+  assert.equal(unbound.accessToken, 'access-old')
+  assert.equal(service.status(legacyId).connected, true)
+})
+
+test('tryRefresh: invalid_client and unauthorized_client are soft', async () => {
+  const service = createYandexSessionService(db, key)
+  for (const [userId, oauthError] of [
+    ['user-refresh-invalid-client', 'invalid_client'],
+    ['user-refresh-unauthorized-client', 'unauthorized_client'],
+  ] as const) {
+    ensureUser(userId)
+    await service.save(
+      userId,
+      {
+        accessToken: 'old',
+        refreshToken: 'refresh-mismatch',
+        oauthClientId: 'bound-client',
+      },
+      profileUpstream,
+    )
+    const result = await service.tryRefresh(
+      userId,
+      { clientId: 'other-client', clientSecret: 'sec' },
+      async () =>
+        new Response(JSON.stringify({ error: oauthError }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+    assert.equal(result.ok, false)
+    if (!result.ok) {
+      assert.equal(result.fatal, false)
+      assert.equal(result.reason, oauthError)
+    }
+    assert.equal(service.status(userId).connected, true)
+    assert.equal(service.readSession(userId)?.oauthClientId, 'bound-client')
+    assert.equal(service.accessToken(userId), 'old')
+  }
 })

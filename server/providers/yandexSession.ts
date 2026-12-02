@@ -23,6 +23,8 @@ export type YandexSessionInput = {
   refreshToken?: string
   expiresAt?: number
   tokenType?: string
+  /** client_id, которым выдан токен (не секрет). */
+  oauthClientId?: string
 }
 
 export function parseYandexSessionBody(
@@ -47,6 +49,7 @@ export function parseYandexSessionBody(
   if (typeof record.tokenType === 'string' && record.tokenType.length > 0) {
     value.tokenType = record.tokenType
   }
+  // oauthClientId задаёт только Device Flow / refresh — не из клиентского PUT.
   return { ok: true, value }
 }
 
@@ -158,6 +161,9 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
       if (options?.beforeWrite && !options.beforeWrite()) {
         return { ok: false, reason: 'SESSION_MISMATCH' }
       }
+      const previous = read(userId)
+      const oauthClientId =
+        input.oauthClientId?.trim() || previous?.oauthClientId || undefined
       const stored: StoredProviderSession = {
         accessToken: input.accessToken,
         ...(input.refreshToken ? { refreshToken: input.refreshToken } : {}),
@@ -166,6 +172,7 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
         displayName: verified.profile.displayName,
         hasPlus: verified.profile.hasPlus,
         uid: verified.profile.uid,
+        ...(oauthClientId ? { oauthClientId } : {}),
       }
       connections.save(
         userId,
@@ -189,9 +196,15 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
       connections.delete(userId, YANDEX_PROVIDER_ID)
     },
 
+    /** Текущая зашифрованная сессия (для выбора OAuth-клиента при refresh). */
+    readSession(userId: string): StoredProviderSession | null {
+      return read(userId)
+    },
+
     /**
      * Попытка refresh. Не удаляет сессию при сетевой ошибке.
-     * fatal=true только если refresh_token отвергнут (invalid_grant и т.п.).
+     * fatal=true только при invalid_grant (токен отозван).
+     * invalid_client / unauthorized_client — soft: возможное несовпадение OAuth-клиента.
      */
     async tryRefresh(
       userId: string,
@@ -234,12 +247,15 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
         return { ok: false, fatal: false, reason: 'UPSTREAM' }
       }
       const oauthError = typeof payload.error === 'string' ? payload.error : null
+      if (oauthError === 'invalid_grant') {
+        return { ok: false, fatal: true, reason: oauthError }
+      }
+      // Несовпадение OAuth-клиента ≠ отзыв пользовательского токена.
       if (
-        oauthError === 'invalid_grant' ||
         oauthError === 'invalid_client' ||
         oauthError === 'unauthorized_client'
       ) {
-        return { ok: false, fatal: true, reason: oauthError }
+        return { ok: false, fatal: false, reason: oauthError }
       }
       if (
         !response.ok ||
@@ -260,6 +276,8 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
         ...(typeof payload.token_type === 'string'
           ? { tokenType: payload.token_type }
           : {}),
+        // Закрепляем client_id, которым успешно обновили токен.
+        oauthClientId: credentials.clientId,
       }
       connections.save(
         userId,
