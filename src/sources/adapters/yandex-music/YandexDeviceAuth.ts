@@ -164,7 +164,9 @@ export class YandexDeviceAuth {
 
     const body = await readJson(response)
     if (response.status === 400 && body?.error === 'OAUTH_APP_REQUIRED') {
-      throw Object.assign(new Error('Укажите client_id в настройках'), {
+      throw Object.assign(
+        new Error('OAuth-клиент Яндекса не настроен администратором'),
+        {
         code: 'oauth_app_required' as const,
       })
     }
@@ -298,8 +300,13 @@ export class YandexDeviceAuth {
           })
         }
         if (errorCode === 'OAUTH_APP_REQUIRED') {
-          emit('oauth_app_required', 'Укажите client_id в настройках')
-          throw Object.assign(new Error('Укажите client_id в настройках'), {
+          emit(
+            'oauth_app_required',
+            'OAuth-клиент Яндекса не настроен администратором',
+          )
+          throw Object.assign(
+            new Error('OAuth-клиент Яндекса не настроен администратором'),
+            {
             code: 'oauth_app_required' as const,
           })
         }

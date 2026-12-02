@@ -11,8 +11,10 @@ import { loadConfig } from '../config/env.ts'
 import { openDatabase } from '../db/database.ts'
 import { listenAuthServer } from '../http/server.ts'
 import { createMemoryMailSender } from '../mail/memoryMailSender.ts'
+import { parseProviderSessionKey } from './sessionCrypto.ts'
 import {
   clearDeviceCodeBindingsForTests,
+  createYandexOauthAppService,
 } from './yandexOauthApp.ts'
 import type { YandexUpstream } from './yandexSession.ts'
 
@@ -41,6 +43,19 @@ let deviceCodeSeq = 0
 let deviceCodeMode: 'ok' | 'invalid_client' = 'ok'
 /** Вызывается внутри account/status (после OAuth, до записи в SQLite). */
 let onAccountStatus: (() => Promise<void>) | null = null
+
+const keyBuf = parseProviderSessionKey(providerKey)
+const oauthService = createYandexOauthAppService(db, keyBuf)
+function seedShared(extra?: { scope?: string }) {
+  oauthService.saveShared({
+    clientId: 'app-client',
+    clientSecret: 'app-secret',
+    ...(extra?.scope ? { scope: extra.scope } : {}),
+  })
+}
+function clearShared() {
+  oauthService.clearShared()
+}
 
 const yandexUpstream: YandexUpstream = async (url, init) => {
   const body =
@@ -238,7 +253,8 @@ after(() => {
   rmSync(directory, { recursive: true, force: true })
 })
 
-test('oauth-app required before device code; secret never returned to client', async () => {
+test('oauth-app required before device code; user cannot set secrets via API', async () => {
+  clearShared()
   const cookie = await sessionCookie()
   calls.length = 0
   const missing = await api('/api/me/providers/yandex/device/code', {
@@ -249,7 +265,7 @@ test('oauth-app required before device code; secret never returned to client', a
   assert.equal(missing.body.error, 'OAUTH_APP_REQUIRED')
   assert.equal(calls.length, 0)
 
-  const saved = await api('/api/me/providers/yandex/oauth-app', {
+  const forbidden = await api('/api/me/providers/yandex/oauth-app', {
     method: 'PUT',
     cookie,
     body: {
@@ -258,16 +274,17 @@ test('oauth-app required before device code; secret never returned to client', a
       scope: 'music:read',
     },
   })
-  assert.equal(saved.status, 200)
-  assert.equal(saved.body.configured, true)
-  assert.equal(saved.body.hasSecret, true)
-  assert.equal(typeof saved.body.clientIdPreview, 'string')
-  assert.equal(JSON.stringify(saved.body).includes('app-secret'), false)
+  assert.equal(forbidden.status, 403)
+  assert.equal(forbidden.body.error, 'FORBIDDEN')
 
+  seedShared({ scope: 'music:read' })
   const status = await api('/api/me/providers/yandex/oauth-app', { cookie })
   assert.equal(status.status, 200)
   assert.equal(status.body.configured, true)
+  assert.equal(status.body.clientIdPreview, undefined)
+  assert.equal(status.body.hasSecret, undefined)
   assert.equal(JSON.stringify(status.body).includes('app-secret'), false)
+  assert.equal(JSON.stringify(status.body).includes('app-client'), false)
 
   const code = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
@@ -279,13 +296,21 @@ test('oauth-app required before device code; secret never returned to client', a
   assert.equal(calls.some((item) => item.url.includes('/device/code')), true)
 })
 
+test('shared oauth client is visible as configured to every user; tokens stay isolated', async () => {
+  seedShared()
+  const cookieA = await sessionCookie()
+  const cookieB = await sessionCookie()
+  const a = await api('/api/me/providers/yandex/oauth-app', { cookie: cookieA })
+  const b = await api('/api/me/providers/yandex/oauth-app', { cookie: cookieB })
+  assert.equal(a.body.configured, true)
+  assert.equal(b.body.configured, true)
+  assert.equal(JSON.stringify(a.body).includes('app-secret'), false)
+  assert.equal(JSON.stringify(b.body).includes('app-client'), false)
+})
+
 test('device token injects secret server-side and maps oauth errors', async () => {
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   async function issueCode(): Promise<string> {
     const issued = await api('/api/me/providers/yandex/device/code', {
       method: 'POST',
@@ -356,24 +381,8 @@ test('device token injects secret server-side and maps oauth errors', async () =
   assert.equal(JSON.stringify(status.body).includes('access-from-device'), false)
 })
 
-test('users cannot read each other oauth apps', async () => {
-  const cookieA = await sessionCookie()
-  const cookieB = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie: cookieA,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
-  const b = await api('/api/me/providers/yandex/oauth-app', { cookie: cookieB })
-  assert.equal(b.body.configured, false)
-})
-
 async function connectDevice(cookie: string): Promise<void> {
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie,
@@ -442,16 +451,7 @@ test('device code is bound to swipe session; other user cannot poll it', async (
   clearDeviceCodeBindingsForTests()
   const cookieA = await sessionCookie()
   const cookieB = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie: cookieA,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie: cookieB,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const code = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie: cookieA,
@@ -474,11 +474,7 @@ test('device code is bound to swipe session; other user cannot poll it', async (
 test('unknown device_code fails closed without upstream after restart', async () => {
   clearDeviceCodeBindingsForTests()
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   calls.length = 0
   const result = await api('/api/me/providers/yandex/device/token', {
     method: 'POST',
@@ -493,11 +489,7 @@ test('unknown device_code fails closed without upstream after restart', async ()
 test('device_code cannot be reused after successful connect', async () => {
   clearDeviceCodeBindingsForTests()
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie,
@@ -535,11 +527,7 @@ test('same user new swipe session cannot finish foreign device_code', async () =
     },
   })
   const cookie1 = registered.cookie!.split(';')[0]!
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie: cookie1,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie: cookie1,
@@ -597,11 +585,7 @@ test('oauth provider responses never echo access_token or refresh_token', async 
 test('device code stays locked until save; second poll cannot exchange again', async () => {
   clearDeviceCodeBindingsForTests()
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie,
@@ -633,11 +617,7 @@ test('device code stays locked until save; second poll cannot exchange again', a
 test('device/code UPSTREAM returns safe yandex status and error code', async () => {
   clearDeviceCodeBindingsForTests()
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   deviceCodeMode = 'invalid_client'
   const failed = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
@@ -666,11 +646,7 @@ test('logout during account/status blocks SQLite write', async () => {
   })
   assert.equal(registered.status, 201)
   const cookie = registered.cookie!.split(';')[0]!
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie,
@@ -747,11 +723,7 @@ test('device token rejects after logout/login (new Swipe sessionId)', async () =
   })
   assert.equal(registered.status, 201)
   const cookie1 = registered.cookie!.split(';')[0]!
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie: cookie1,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   const issued = await api('/api/me/providers/yandex/device/code', {
     method: 'POST',
     cookie: cookie1,
@@ -777,11 +749,7 @@ test('device token rejects after logout/login (new Swipe sessionId)', async () =
 
 test('401 without refresh is REAUTH_REQUIRED and does not wipe session', async () => {
   const cookie = await sessionCookie()
-  await api('/api/me/providers/yandex/oauth-app', {
-    method: 'PUT',
-    cookie,
-    body: { clientId: 'app-client', clientSecret: 'app-secret' },
-  })
+  seedShared()
   // Сохраняем сессию без refresh через legacy PUT.
   musicMode = 'ok'
   const saved = await api('/api/me/providers/yandex/session', {

@@ -3,7 +3,6 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AppConfig } from '../config/env.ts'
 import {
   createYandexOauthAppService,
-  parseYandexOauthAppBody,
 } from '../providers/yandexOauthApp.ts'
 import {
   createYandexSessionService,
@@ -96,30 +95,25 @@ export async function handleYandexProviderRequest(
   }
 
   if (method === 'GET' && path === '/api/me/providers/yandex/oauth-app') {
+    // Обычному пользователю — только факт наличия общего (или legacy) клиента.
     sendJson(res, 200, oauthApp.status(userId))
     return
   }
 
   if (method === 'PUT' && path === '/api/me/providers/yandex/oauth-app') {
-    let body: unknown
-    try {
-      body = await readJsonBody(req)
-    } catch {
-      sendJson(res, 400, { error: 'VALIDATION', fields: { body: 'Некорректный JSON' } })
-      return
-    }
-    const existing = oauthApp.credentials(userId)
-    const parsed = parseYandexOauthAppBody(body, existing)
-    if (!parsed.ok) {
-      sendJson(res, 400, { error: 'VALIDATION', fields: parsed.fields })
-      return
-    }
-    sendJson(res, 200, oauthApp.save(userId, parsed.value))
+    // YA-OAUTH-SHARED-01: client_id/secret настраивает только администратор (DEV seed).
+    sendJson(res, 403, {
+      error: 'FORBIDDEN',
+      message: 'OAuth-клиент Яндекса настраивается администратором',
+    })
     return
   }
 
   if (method === 'DELETE' && path === '/api/me/providers/yandex/oauth-app') {
-    sendJson(res, 200, oauthApp.clear(userId))
+    sendJson(res, 403, {
+      error: 'FORBIDDEN',
+      message: 'OAuth-клиент Яндекса настраивается администратором',
+    })
     return
   }
 
@@ -133,7 +127,7 @@ export async function handleYandexProviderRequest(
       if (result.error === 'OAUTH_APP_REQUIRED') {
         sendJson(res, 400, {
           error: 'OAUTH_APP_REQUIRED',
-          message: 'Укажите client_id в настройках',
+          message: 'OAuth-клиент Яндекса не настроен администратором',
         })
         return
       }
@@ -177,7 +171,7 @@ export async function handleYandexProviderRequest(
       if (result.error === 'OAUTH_APP_REQUIRED') {
         sendJson(res, 400, {
           error: 'OAUTH_APP_REQUIRED',
-          message: 'Укажите client_id в настройках',
+          message: 'OAuth-клиент Яндекса не настроен администратором',
         })
         return
       }

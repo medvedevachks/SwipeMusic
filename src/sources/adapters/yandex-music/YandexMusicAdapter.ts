@@ -349,9 +349,12 @@ export class YandexMusicAdapter implements MusicSourceAdapter {
         const app = await readYandexOauthApp()
         this.oauthAppConfigured = app.configured
         if (!app.configured) {
-          throw Object.assign(new Error('Укажите client_id в настройках'), {
-            code: 'oauth_app_required' as const,
-          })
+          throw Object.assign(
+            new Error('OAuth-клиент Яндекса не настроен администратором'),
+            {
+              code: 'oauth_app_required' as const,
+            },
+          )
         }
       } catch (error) {
         if (

@@ -167,14 +167,14 @@ test('oauth_app_required when server rejects device code', async () => {
     http: async () =>
       jsonResponse(400, {
         error: 'OAUTH_APP_REQUIRED',
-        message: 'Укажите client_id в настройках',
+        message: 'OAuth-клиент Яндекса не настроен администратором',
       }),
   })
   await assert.rejects(
     () => auth.requestDeviceCode(),
     (error: unknown) =>
       error instanceof Error &&
-      error.message.includes('client_id') &&
+      error.message.includes('администратором') &&
       (error as { code?: string }).code === 'oauth_app_required',
   )
 })

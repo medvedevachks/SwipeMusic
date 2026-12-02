@@ -236,7 +236,9 @@ export function parseYandexOauthAppBody(
 export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
   const repo = createOauthAppRepository(db)
 
-  function readCredentials(userId: string): StoredOauthAppCredentials | null {
+  function readLegacyUserCredentials(
+    userId: string,
+  ): StoredOauthAppCredentials | null {
     const row = repo.get(userId, YANDEX_PROVIDER_ID)
     if (!row) {
       return null
@@ -244,12 +246,57 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
     return decryptOauthAppCredentials(key, row.encrypted_credentials)
   }
 
+  function readSharedCredentials(): StoredOauthAppCredentials | null {
+    const row = repo.getShared(YANDEX_PROVIDER_ID)
+    if (!row) {
+      return null
+    }
+    return decryptOauthAppCredentials(key, row.encrypted_credentials)
+  }
+
+  /**
+   * Shared OAuth-клиент → fallback на legacy per-user credentials.
+   * Per-user строки не удаляем (совместимость).
+   */
+  function resolveCredentials(
+    userId: string,
+  ): StoredOauthAppCredentials | null {
+    return readSharedCredentials() ?? readLegacyUserCredentials(userId)
+  }
+
   return {
+    /**
+     * Публичный статус для обычного пользователя: только configured.
+     * client_id / secret / preview не отдаём.
+     */
     status(userId: string) {
-      return toOauthAppPublicView(readCredentials(userId))
+      const credentials = resolveCredentials(userId)
+      return {
+        configured: credentials != null,
+      }
     },
 
-    save(userId: string, input: StoredOauthAppCredentials) {
+    /** Админ / DEV seed: сохранить общий клиент. */
+    saveShared(input: StoredOauthAppCredentials) {
+      const now = new Date().toISOString()
+      repo.saveShared(
+        YANDEX_PROVIDER_ID,
+        encryptOauthAppCredentials(key, input),
+        now,
+      )
+      return { configured: true }
+    },
+
+    clearShared() {
+      repo.deleteShared(YANDEX_PROVIDER_ID)
+      return { configured: false }
+    },
+
+    /**
+     * Legacy: сохранить per-user credentials (не для UI).
+     * Нужен тестам совместимости и миграционному пути.
+     */
+    saveLegacyUser(userId: string, input: StoredOauthAppCredentials) {
       const now = new Date().toISOString()
       repo.save(
         userId,
@@ -260,13 +307,12 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
       return toOauthAppPublicView(input)
     },
 
-    clear(userId: string) {
-      repo.delete(userId, YANDEX_PROVIDER_ID)
-      return toOauthAppPublicView(null)
+    credentials(userId: string): StoredOauthAppCredentials | null {
+      return resolveCredentials(userId)
     },
 
-    credentials(userId: string): StoredOauthAppCredentials | null {
-      return readCredentials(userId)
+    sharedCredentials(): StoredOauthAppCredentials | null {
+      return readSharedCredentials()
     },
 
     async requestDeviceCode(
@@ -287,7 +333,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
       | { ok: false; error: 'OAUTH_APP_REQUIRED' | 'UPSTREAM_TIMEOUT' }
       | YandexUpstreamFailure
     > {
-      const credentials = readCredentials(userId)
+      const credentials = resolveCredentials(userId)
       if (!credentials) {
         return { ok: false, error: 'OAUTH_APP_REQUIRED' }
       }
@@ -419,7 +465,7 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
           description: 'Код уже обменивается',
         }
       }
-      const credentials = readCredentials(userId)
+      const credentials = resolveCredentials(userId)
       if (!credentials) {
         return { ok: false, error: 'OAUTH_APP_REQUIRED' }
       }

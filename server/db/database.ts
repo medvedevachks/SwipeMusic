@@ -263,6 +263,14 @@ CREATE TABLE IF NOT EXISTS user_provider_oauth_apps (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- YA-OAUTH-SHARED-01: один OAuth-клиент на backend (не привязан к users).
+CREATE TABLE IF NOT EXISTS shared_provider_oauth_apps (
+  provider_id TEXT NOT NULL PRIMARY KEY,
+  encrypted_credentials TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS user_playback_events (
   user_id TEXT NOT NULL,
   event_id TEXT NOT NULL,

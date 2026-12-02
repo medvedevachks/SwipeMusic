@@ -4,10 +4,20 @@ import { loadConfig } from './config/env.ts'
 import { openDatabase } from './db/database.ts'
 import { listenAuthServer } from './http/server.ts'
 import { createMailSender } from './mail/createMailSender.ts'
+import { ensureSharedYandexOauthFromDevConfig } from './providers/ensureSharedYandexOauth.ts'
 import { attachProviderSessionKey } from './providers/sessionKey.ts'
 
 const config = attachProviderSessionKey(loadConfig())
 const db = openDatabase(config.databasePath)
+if (config.nodeEnv === 'development' && config.providerSessionKey) {
+  const seeded = ensureSharedYandexOauthFromDevConfig({
+    db,
+    key: config.providerSessionKey,
+  })
+  if (seeded.applied) {
+    console.log(`Yandex shared OAuth client loaded from ${seeded.source}`)
+  }
+}
 const mail = createMailSender(config)
 const limiter = createForgotPasswordLimiter(
   config.forgotPasswordLimit,
