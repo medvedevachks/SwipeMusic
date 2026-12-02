@@ -17,6 +17,7 @@ import {
   ProviderDeviceAuthModal,
 } from './ProviderDeviceAuthModal'
 import { friendlyProviderAuthError } from './providerAuthErrors'
+import { ProviderActionAttemptTracker } from './providerActionAttempt'
 import {
   isProviderActionLocked,
   watchLoginStatus,
@@ -134,6 +135,7 @@ export function ProviderAuthPanel({
   })
   const [connectedFlash, setConnectedFlash] = useState(false)
   const pendingActionRef = useRef<ProviderStatusActionId | null>(null)
+  const actionAttemptsRef = useRef(new ProviderActionAttemptTracker())
   const suppressLoginError = useRef(false)
   const sawDeviceAuth = useRef(false)
 
@@ -205,6 +207,8 @@ export function ProviderAuthPanel({
 
   const runAction = async (actionId: ProviderStatusActionId) => {
     const previousAction = pendingActionRef.current
+    const attempt = actionAttemptsRef.current.begin(actionId)
+    const isCurrentAttempt = () => actionAttemptsRef.current.isCurrent(attempt)
     pendingActionRef.current = actionId
     setState((prev) => ({
       ...prev,
@@ -228,9 +232,13 @@ export function ProviderAuthPanel({
             login: () => auth.login(),
             readStatus: () => resolveDescriptor(auth, name),
             publish: (descriptor) => {
+              if (!isCurrentAttempt()) {
+                return
+              }
               publishDescriptor(descriptor)
             },
-            isCancelled: () => suppressLoginError.current,
+            isCancelled: () =>
+              suppressLoginError.current || !isCurrentAttempt(),
           })
           break
         case 'logout':
@@ -270,11 +278,15 @@ export function ProviderAuthPanel({
           break
       }
 
-      if (pendingActionRef.current === actionId) {
-        await refresh()
+      if (!isCurrentAttempt()) {
+        return
       }
+      await refresh()
     } catch (error) {
-      if (pendingActionRef.current !== actionId) {
+      if (!isCurrentAttempt()) {
+        return
+      }
+      if (!actionAttemptsRef.current.clearIfCurrent(attempt)) {
         return
       }
       pendingActionRef.current = null
@@ -289,7 +301,10 @@ export function ProviderAuthPanel({
       }))
       return
     }
-    if (pendingActionRef.current !== actionId) {
+    if (!isCurrentAttempt()) {
+      return
+    }
+    if (!actionAttemptsRef.current.clearIfCurrent(attempt)) {
       return
     }
     pendingActionRef.current = null
