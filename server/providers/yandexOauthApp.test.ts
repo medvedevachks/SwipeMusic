@@ -822,3 +822,31 @@ test('refresh invalid_client keeps session; invalid_grant revokes', async () => 
   })
   assert.equal(fatalStatus.body.connected, false)
 })
+
+test('unbound session + shared-only invalid_grant keeps connection', async () => {
+  const cookie = await sessionCookie()
+  seedShared()
+  musicMode = 'ok'
+  const saved = await api('/api/me/providers/yandex/session', {
+    method: 'PUT',
+    cookie,
+    body: {
+      accessToken: 'access-from-device',
+      refreshToken: 'refresh-unbound-old',
+    },
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.connected, true)
+
+  musicMode = 'unauthorized'
+  tokenMode = 'invalid_grant'
+  const expired = await api('/api/yandex-music/account/status', { cookie })
+  assert.equal(expired.status, 401)
+  assert.equal(expired.body.error, 'YANDEX_AUTH_REQUIRED')
+  assert.equal(expired.body.soft, true)
+  assert.equal(expired.body.reason, 'REAUTH_REQUIRED')
+
+  const after = await api('/api/me/providers/yandex/status', { cookie })
+  assert.equal(after.body.connected, true)
+  assert.equal(after.body.displayName, 'Device User')
+})

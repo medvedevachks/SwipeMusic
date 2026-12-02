@@ -53,14 +53,12 @@ test('credentialsForRefresh: bound client wins; unknown binding returns null', (
     clientSecret: 'legacy-secret',
   })
 
-  assert.equal(
-    oauth.credentialsForRefresh(userId, 'shared-id')?.clientId,
-    'shared-id',
-  )
-  assert.equal(
-    oauth.credentialsForRefresh(userId, 'legacy-id')?.clientId,
-    'legacy-id',
-  )
+  const sharedPick = oauth.credentialsForRefresh(userId, 'shared-id')
+  assert.equal(sharedPick?.credentials.clientId, 'shared-id')
+  assert.equal(sharedPick?.clientConfirmed, true)
+  const legacyPick = oauth.credentialsForRefresh(userId, 'legacy-id')
+  assert.equal(legacyPick?.credentials.clientId, 'legacy-id')
+  assert.equal(legacyPick?.clientConfirmed, true)
   assert.equal(oauth.credentialsForRefresh(userId, 'missing-id'), null)
 })
 
@@ -72,19 +70,23 @@ test('credentialsForRefresh: unbound sessions prefer legacy over shared', () => 
     clientId: 'legacy-id',
     clientSecret: 'legacy-secret',
   })
-  assert.equal(oauth.credentialsForRefresh(userId, null)?.clientId, 'legacy-id')
-  assert.equal(oauth.credentialsForRefresh(userId)?.clientId, 'legacy-id')
+  const picked = oauth.credentialsForRefresh(userId, null)
+  assert.equal(picked?.credentials.clientId, 'legacy-id')
+  assert.equal(picked?.clientConfirmed, true)
+  assert.equal(
+    oauth.credentialsForRefresh(userId)?.credentials.clientId,
+    'legacy-id',
+  )
 })
 
-test('credentialsForRefresh: unbound without legacy falls back to shared', () => {
+test('credentialsForRefresh: unbound without legacy uses shared unconfirmed', () => {
   const userId = 'bind-user-3'
   ensureUser(userId)
   oauth.clearShared()
   oauth.saveShared({ clientId: 'shared-only', clientSecret: 'shared-secret' })
-  assert.equal(
-    oauth.credentialsForRefresh(userId, undefined)?.clientId,
-    'shared-only',
-  )
+  const picked = oauth.credentialsForRefresh(userId, undefined)
+  assert.equal(picked?.credentials.clientId, 'shared-only')
+  assert.equal(picked?.clientConfirmed, false)
 })
 
 test('old encrypted sessions without oauthClientId migrate without data loss', async () => {
@@ -129,12 +131,16 @@ test('old encrypted sessions without oauthClientId migrate without data loss', a
     userId,
     sessions.readSession(userId)?.oauthClientId,
   )
-  assert.equal(picked?.clientId, 'legacy-id')
+  assert.equal(picked?.credentials.clientId, 'legacy-id')
+  assert.equal(picked?.clientConfirmed, true)
 
   const refreshed = await sessions.tryRefresh(
     userId,
     picked
-      ? { clientId: picked.clientId, clientSecret: picked.clientSecret }
+      ? {
+          clientId: picked.credentials.clientId,
+          clientSecret: picked.credentials.clientSecret,
+        }
       : null,
     async (_url, init) => {
       const body =
@@ -154,6 +160,7 @@ test('old encrypted sessions without oauthClientId migrate without data loss', a
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     },
+    { clientConfirmed: picked?.clientConfirmed ?? false },
   )
   assert.equal(refreshed.ok, true)
   const after = sessions.readSession(userId)
@@ -185,11 +192,15 @@ test('bound shared session does not use legacy credentials on refresh', async ()
     userId,
     sessions.readSession(userId)?.oauthClientId,
   )
-  assert.equal(picked?.clientId, 'shared-id')
+  assert.equal(picked?.credentials.clientId, 'shared-id')
+  assert.equal(picked?.clientConfirmed, true)
   const refreshed = await sessions.tryRefresh(
     userId,
     picked
-      ? { clientId: picked.clientId, clientSecret: picked.clientSecret }
+      ? {
+          clientId: picked.credentials.clientId,
+          clientSecret: picked.credentials.clientSecret,
+        }
       : null,
     async (_url, init) => {
       const body =
@@ -205,9 +216,58 @@ test('bound shared session does not use legacy credentials on refresh', async ()
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
     },
+    { clientConfirmed: picked?.clientConfirmed ?? false },
   )
   assert.equal(refreshed.ok, true)
   assert.equal(sessions.readSession(userId)?.oauthClientId, 'shared-id')
+})
+
+test('unbound + shared-only: invalid_grant is soft and keeps session', async () => {
+  const userId = 'bind-user-unconfirmed-shared'
+  ensureUser(userId)
+  oauth.clearShared()
+  oauth.saveShared({ clientId: 'shared-only', clientSecret: 'shared-secret' })
+  await sessions.save(
+    userId,
+    {
+      accessToken: 'old-unbound-access',
+      refreshToken: 'old-unbound-refresh',
+    },
+    profileUpstream,
+  )
+  assert.equal(sessions.readSession(userId)?.oauthClientId, undefined)
+
+  const picked = oauth.credentialsForRefresh(
+    userId,
+    sessions.readSession(userId)?.oauthClientId,
+  )
+  assert.equal(picked?.credentials.clientId, 'shared-only')
+  assert.equal(picked?.clientConfirmed, false)
+
+  const refreshed = await sessions.tryRefresh(
+    userId,
+    picked
+      ? {
+          clientId: picked.credentials.clientId,
+          clientSecret: picked.credentials.clientSecret,
+        }
+      : null,
+    async () =>
+      new Response(JSON.stringify({ error: 'invalid_grant' }), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      }),
+    { clientConfirmed: picked?.clientConfirmed ?? false },
+  )
+  assert.equal(refreshed.ok, false)
+  if (!refreshed.ok) {
+    assert.equal(refreshed.fatal, false)
+    assert.equal(refreshed.reason, 'invalid_grant')
+  }
+  assert.equal(sessions.status(userId).connected, true)
+  assert.equal(sessions.readSession(userId)?.accessToken, 'old-unbound-access')
+  assert.equal(sessions.readSession(userId)?.refreshToken, 'old-unbound-refresh')
+  assert.equal(sessions.readSession(userId)?.oauthClientId, undefined)
 })
 
 test('missing credentials for bound client keep session (soft OAUTH_APP_REQUIRED)', async () => {

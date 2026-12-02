@@ -349,16 +349,17 @@ export async function handleYandexMusicProxy(
     if (upstreamResponse.status === 401) {
       void upstreamResponse.body?.cancel().catch(() => {})
       const boundClientId = service.readSession(userId)?.oauthClientId
-      const credentials = oauthApp.credentialsForRefresh(userId, boundClientId)
+      const picked = oauthApp.credentialsForRefresh(userId, boundClientId)
       const refreshed = await service.tryRefresh(
         userId,
-        credentials
+        picked
           ? {
-              clientId: credentials.clientId,
-              clientSecret: credentials.clientSecret,
+              clientId: picked.credentials.clientId,
+              clientSecret: picked.credentials.clientSecret,
             }
           : null,
         oauthUpstreamForRefresh(context),
+        { clientConfirmed: picked?.clientConfirmed ?? false },
       )
       if (refreshed.ok) {
         accessToken = refreshed.accessToken
@@ -374,7 +375,7 @@ export async function handleYandexMusicProxy(
           deadline,
         )
       } else if (refreshed.fatal) {
-        // Только invalid_grant — подтверждённый отзыв refresh_token.
+        // invalid_grant при подтверждённом OAuth-клиенте — отзыв refresh_token.
         service.invalidate(userId)
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',
@@ -385,9 +386,10 @@ export async function handleYandexMusicProxy(
         refreshed.reason === 'NO_REFRESH_TOKEN' ||
         refreshed.reason === 'OAUTH_APP_REQUIRED' ||
         refreshed.reason === 'invalid_client' ||
-        refreshed.reason === 'unauthorized_client'
+        refreshed.reason === 'unauthorized_client' ||
+        refreshed.reason === 'invalid_grant'
       ) {
-        // Нет подходящего OAuth-клиента / нет refresh ≠ стирать подключение.
+        // Нет клиента / soft invalid_grant (unconfirmed shared) ≠ стирать подключение.
         sendJson(res, 401, {
           error: 'YANDEX_AUTH_REQUIRED',
           soft: true,

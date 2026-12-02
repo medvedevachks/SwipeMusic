@@ -203,13 +203,15 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
 
     /**
      * Попытка refresh. Не удаляет сессию при сетевой ошибке.
-     * fatal=true только при invalid_grant (токен отозван).
+     * fatal=true только при invalid_grant и подтверждённом OAuth-клиенте.
      * invalid_client / unauthorized_client — soft: возможное несовпадение OAuth-клиента.
+     * clientConfirmed=false (unbound + shared guess) → invalid_grant тоже soft.
      */
     async tryRefresh(
       userId: string,
       credentials: { clientId: string; clientSecret: string } | null,
       upstream: YandexUpstream,
+      options?: { clientConfirmed?: boolean },
     ): Promise<
       | { ok: true; accessToken: string }
       | { ok: false; fatal: boolean; reason: string }
@@ -221,6 +223,7 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
       if (!credentials) {
         return { ok: false, fatal: false, reason: 'OAUTH_APP_REQUIRED' }
       }
+      const clientConfirmed = options?.clientConfirmed !== false
       const body = new URLSearchParams({
         grant_type: 'refresh_token',
         refresh_token: current.refreshToken,
@@ -248,7 +251,11 @@ export function createYandexSessionService(db: DatabaseSync, key: Buffer) {
       }
       const oauthError = typeof payload.error === 'string' ? payload.error : null
       if (oauthError === 'invalid_grant') {
-        return { ok: false, fatal: true, reason: oauthError }
+        return {
+          ok: false,
+          fatal: clientConfirmed,
+          reason: oauthError,
+        }
       }
       // Несовпадение OAuth-клиента ≠ отзыв пользовательского токена.
       if (

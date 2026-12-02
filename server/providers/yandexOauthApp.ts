@@ -317,30 +317,38 @@ export function createYandexOauthAppService(db: DatabaseSync, key: Buffer) {
 
     /**
      * Credentials для refresh: строго по oauthClientId сессии.
-     * Старые сессии без привязки → legacy per-user, иначе shared.
+     * Старые сессии без привязки → legacy (подтверждённый миграционный путь),
+     * иначе optimistic shared (clientConfirmed=false: shared ≠ доказанный владелец токена).
      * Не подставляем «чужой» клиент, если client_id известен, но секрета нет.
      */
     credentialsForRefresh(
       userId: string,
       oauthClientId?: string | null,
-    ): StoredOauthAppCredentials | null {
+    ): {
+      credentials: StoredOauthAppCredentials
+      clientConfirmed: boolean
+    } | null {
       const shared = readSharedCredentials()
       const legacy = readLegacyUserCredentials(userId)
       const bound = typeof oauthClientId === 'string' ? oauthClientId.trim() : ''
       if (bound) {
         if (shared && shared.clientId === bound) {
-          return shared
+          return { credentials: shared, clientConfirmed: true }
         }
         if (legacy && legacy.clientId === bound) {
-          return legacy
+          return { credentials: legacy, clientConfirmed: true }
         }
         return null
       }
       // Миграция: токен мог быть выдан per-user клиентом до shared.
       if (legacy) {
-        return legacy
+        return { credentials: legacy, clientConfirmed: true }
       }
-      return shared
+      if (shared) {
+        // Unbound + только shared — пробуем, но invalid_grant не считать отзывом.
+        return { credentials: shared, clientConfirmed: false }
+      }
+      return null
     },
 
     async requestDeviceCode(
