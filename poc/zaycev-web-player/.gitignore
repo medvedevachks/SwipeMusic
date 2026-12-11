@@ -4,3 +4,5 @@ playwright-report/
 test-results/
 artifacts/diag/chrome-profile/
 artifacts/diag/chrome-debug-profile/
+artifacts/zaycev03/chrome-debug-profile/
+artifacts/zaycev03/chrome-profile/

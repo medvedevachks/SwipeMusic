@@ -1,6 +1,7 @@
-# Zaycev Web Player PoC (ZAYCEV-02)
+# Zaycev Web Player PoC
 
-Authoritative verdict: **[VERDICT.md](./VERDICT.md)**
+- ZAYCEV-03 (source / embed): **[ZAYCEV03.md](./ZAYCEV03.md)** → **BLOCKED_NETWORK**, no fake source
+- ZAYCEV-02 (browser play): **[VERDICT.md](./VERDICT.md)**
 
 ## Summary
 

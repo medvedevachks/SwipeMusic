@@ -1,0 +1,18 @@
+{
+  "when": "2026-12-11T10:16:42.187Z",
+  "note": "Host route 176.58.34.241/32 via 192.168.1.254 (Wi-Fi) is active; TLS still resets.",
+  "wifi": {
+    "ok": false,
+    "localAddress": "192.168.1.76",
+    "error": "ECONNRESET"
+  },
+  "tunnel": {
+    "ok": false,
+    "localAddress": "172.19.0.1",
+    "error": "ECONNRESET"
+  },
+  "fetch": {
+    "ok": false,
+    "error": "ECONNRESET"
+  }
+}

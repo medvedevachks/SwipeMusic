@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "error": "page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/\nCall log:\n  - navigating to \"https://zaycev.net/\", waiting until \"domcontentloaded\"\n",
+  "url": "about:blank"
+}
