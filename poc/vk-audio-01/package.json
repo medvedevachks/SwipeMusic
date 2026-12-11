@@ -1,0 +1,8 @@
+{
+  "name": "swipe-vk-audio-01-poc",
+  "private": true,
+  "description": "VK-AUDIO-01 local probe for python273/vk_api VkAudio iterators",
+  "scripts": {
+    "probe": "python probe.py"
+  }
+}

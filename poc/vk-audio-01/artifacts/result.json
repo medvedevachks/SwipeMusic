@@ -1,0 +1,68 @@
+{
+  "task": "VK-AUDIO-01",
+  "startedAt": "2026-12-11T16:50:41.264775+00:00",
+  "reference": "https://github.com/python273/vk_api/blob/master/vk_api/audio.py",
+  "authAnalysis": {
+    "mechanism": "VkAudio is NOT official audio.* API. It scrapes https://m.vk.ru/audio (load_section / reload_audio) and playlist HTML using the VkApi HTTP session cookies (remixsid), usually obtained via vk_api.VkApi(login, password).auth().",
+    "passwordInSwipe": "FORBIDDEN_BY_TASK",
+    "foreignOauthClients": "NOT_USED",
+    "safeForProductPersonalImport": "NO — requires account session cookies or password login outside official partner API; fragile HTML/XHR contract; ToS/risk for shipping in Swipe.",
+    "saferOwnerOperatedPath": "Owner-run local script with owner-supplied remixsid in local .env only; metadata-only import possible if load_section list contains title/artist without calling reload_audio / downloading files."
+  },
+  "credentials": {
+    "hasRemixsid": false,
+    "remixsidPreview": null,
+    "ownerIdUsed": 1
+  },
+  "librarySmoke": {
+    "importOk": true,
+    "vk_api_version": "11.10.1",
+    "has_get_iter": true,
+    "has_get_albums_iter": true,
+    "constructorRequiresUsersGet": true,
+    "note": "VkAudio.__init__ calls vk.method('users.get') then scrapes m.vk.ru; vk_api.auth() normally obtains remixsid via login/password (not used here).",
+    "constructWithoutAuth": "ApiError",
+    "constructWithoutAuthMessage": "[15] Access denied: token required"
+  },
+  "scenarios": {
+    "withoutSession": {
+      "get_iter_equivalent": {
+        "httpStatus": 200,
+        "redirectLocationHost": null,
+        "contentType": "application/json; charset=utf-8",
+        "bodyLen": 315,
+        "jsonKeys": [
+          "location",
+          "version",
+          "rv",
+          "type",
+          "notifications"
+        ],
+        "ok": false,
+        "error": "EMPTY_OR_DENIED_DATA",
+        "jsonLocationHost": "login.vk.ru",
+        "jsonLocationPath": "/",
+        "jsonType": 4
+      },
+      "get_albums_iter_equivalent": {
+        "httpStatus": 302,
+        "redirectLocationHost": "login.vk.ru",
+        "bodyLen": 0,
+        "ok": false,
+        "error": "REDIRECT"
+      },
+      "status": "FAIL_NO_ACCESS"
+    },
+    "withOwnerRemixsid": {
+      "status": "INCONCLUSIVE_NO_REMIXSID",
+      "note": "Owner did not place VK_REMIXSID in poc/vk-audio-01/.env. Authenticated favorites/pagination not executed (by policy).",
+      "metadataOnlyWithoutDownload": {
+        "status": "INCONCLUSIVE_NO_REMIXSID",
+        "codePathReady": true,
+        "note": "Code path extracts title/artist from list rows without reload_audio."
+      }
+    }
+  },
+  "overall": "PARTIAL_UNAUTH_DOCUMENTED",
+  "reason": "withoutSession=FAIL_NO_ACCESS; authenticated scenarios INCONCLUSIVE_NO_REMIXSID; auth model documented as unsafe for in-app Swipe password/cookie capture."
+}
