@@ -1,0 +1,8 @@
+{
+  "name": "swipe-vk-music-05-acceptance",
+  "private": true,
+  "description": "Acceptance evidence for official VK playlist widget on DEV Swipe. Do not expand without a new decision.",
+  "scripts": {
+    "accept": "node run-acceptance.cjs"
+  }
+}

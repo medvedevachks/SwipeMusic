@@ -1,0 +1,374 @@
+{
+  "task": "VK-MUSIC-05",
+  "date": "2026-12-11T14:05:15.576Z",
+  "page": "http://127.0.0.1:5173/dev/vk-widget-scenario",
+  "checks": {
+    "iframePresentOnDevSwipe": "PASS",
+    "iframeContentFrameAccess": "PASS",
+    "clickAttempted": "PASS",
+    "timeProgress": "PASS",
+    "soundEvidence": "PASS",
+    "playbackConfirmedProgressAndSound": "PASS",
+    "playbackPersistsAcrossDevNavigation": "FAIL_IFRAME_UNMOUNTED",
+    "pocNotIntegratedIntoMainLibrary": "PASS"
+  },
+  "samples": [
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": true,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t0",
+      "at": 1796997927409
+    },
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": true,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t1",
+      "at": 1796997930467
+    },
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": true,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\n0:06\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t2_header",
+      "at": 1796997932548
+    },
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": true,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\n0:09\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t3_header",
+      "at": 1796997935359
+    },
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": false,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t4_row",
+      "at": 1796997937460
+    },
+    {
+      "mediaCount": 0,
+      "media": [],
+      "pauseUi": false,
+      "playingUi": false,
+      "bodySnippet": "Сегодня в плеере\nVK Музыка\n108 000 737 прослушиванийобновлён сегодня в 15:29\nTAKETAKE, Elvira T\n Все решено\nSEEMEE\n  ДЭНЧИК\n2:07\nCREAM SODA\n DIVA\n2:33\nТак Надо, Минаева\n Четыре лапы Доктор Звук\n2:01\nДжон Гарик\n 24s\n1:59\nПоказать все 100 аудиозаписей",
+      "label": "t5_row",
+      "at": 1796997939964
+    }
+  ],
+  "errors": [],
+  "iframeSrcHost": "vk.com",
+  "iframeSrcHasDevReferrer": true,
+  "frameUrl": "https://vk.com/widget_playlist.php?app=0&width=100%25&_ver=1&oid=-147845620&pid=5&hash=c09c1c34cdf7190efb&startWidth=358&url=http%3A%2F%2F127.0.0.1%3A5173%2Fdev%2Fvk-widget-scenario&referrer=&title=Swipe%20Music&1a2656c3451",
+  "clickTarget": ".audio_row__play_btn",
+  "clickTarget2": "mouse.coords.headerPlay",
+  "rowCount": 5,
+  "mediaNetwork": [
+    {
+      "url": "http://127.0.0.1:5173/src/sources/adapters/local-folder/audioFormats.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "5228"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/index.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "1435"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/LocalPlayerAdapter.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "1533"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/HtmlAudioPlayerAdapter.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "16794"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/PlayerManager.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "19569"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/SpotifyPlayerAdapter.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "34323"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/AudioPlayer.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "123940"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/mediaSession.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "35611"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/devMediaSessionLog.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "4079"
+    },
+    {
+      "url": "http://127.0.0.1:5173/src/services/audioPlayer/stalePlaySettlement.ts",
+      "status": 200,
+      "ct": "text/javascript",
+      "size": "1755"
+    },
+    {
+      "url": "https://st1-26.vk.ru/dist/web/chunks/audioplayer-lib.6e3d1a24.css",
+      "status": 200,
+      "ct": "text/css; charset=utf-8",
+      "size": "225"
+    },
+    {
+      "url": "https://st1-26.vk.ru/dist/web/audioplayer.c916fe5d.css",
+      "status": 200,
+      "ct": "text/css; charset=utf-8",
+      "size": "408"
+    },
+    {
+      "url": "https://st1-26.vk.ru/dist/web/chunks/audioplayer-lib.c71a15c8.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://st1-26.vk.ru/dist/web/audioplayer.47704205.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://sun1-26.userapi.com/impg/5Kshkv6c4ZMbZkidtfIDT4RLecSkyM15pY_M7Q/93Q6TmmEjW4.jpg?size=300x300&quality=95&sign=5d880b7db29e31412237b4473d41fe1b&type=audio",
+      "status": 200,
+      "ct": "image/jpeg",
+      "size": "44292"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audioplayer-async-chunk.35289c58.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/js/langs/web/audioplayer-async-chunk.eae3e878a2775c22.js?v=0&p=web&l=0",
+      "status": 200,
+      "ct": "application/javascript; charset=utf-8",
+      "size": "3126"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_config_audioAdvertisingBannerViewModelProvider.5082434f.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_onMediaAttachmentPlayer.511f8a74.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_postingPlayer.17347996.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/js/langs/web/audio_config_legacy.28c5a821c6673f0f.js?v=0&p=web&l=0",
+      "status": 200,
+      "ct": "application/javascript; charset=utf-8",
+      "size": "4046"
+    },
+    {
+      "url": "https://vk.com/js/langs/web/audio_config_overrides.b2465c79072d0487.js?v=0&p=web&l=0",
+      "status": 200,
+      "ct": "application/javascript; charset=utf-8",
+      "size": "4546"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_config_overrides.43a5783a.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_config_legacy.042923af.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_EVA_AudioPlayer.22d136dc.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/js/langs/web/audio_EVA_AudioPlayer.9f1fdc5d417a18dd.js?v=0&p=web&l=0",
+      "status": 200,
+      "ct": "application/javascript; charset=utf-8",
+      "size": "494"
+    },
+    {
+      "url": "https://vk.com/al_audio.php?act=reload_audios",
+      "status": 200,
+      "ct": "application/json; charset=windows-1251",
+      "size": "2362"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audioplayer-lib.6e3d1a24.css",
+      "status": 200,
+      "ct": "text/css; charset=utf-8",
+      "size": "225"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/audio_legacy_entry.1057e38b.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://vk.com/js/langs/web/audio_legacy_entry.29c512dd2421c61d.js?v=0&p=web&l=0",
+      "status": 200,
+      "ct": "application/javascript; charset=utf-8",
+      "size": "1792"
+    },
+    {
+      "url": "https://vk.com/al_audio.php?act=get_audio_ids_by_source",
+      "status": 200,
+      "ct": "application/json; charset=windows-1251",
+      "size": "435"
+    },
+    {
+      "url": "https://www.tns-counter.ru/V13a****mail_ru/ru/CP1251/tmsec=mail_audiostart/732927374",
+      "status": 302,
+      "ct": "image/gif",
+      "size": "0"
+    },
+    {
+      "url": "https://vk.com/dist/web/chunks/browserCoreAudioPlayer_legacy.2ae857a0.js",
+      "status": 200,
+      "ct": "text/javascript; charset=utf-8",
+      "size": null
+    },
+    {
+      "url": "https://www.tns-counter.ru/V13b****mail_ru/ru/CP1251/tmsec=mail_audiostart/732927374",
+      "status": 200,
+      "ct": "image/gif",
+      "size": "43"
+    },
+    {
+      "url": "https://vk.com/al_audio.php?act=reload_audios",
+      "status": 200,
+      "ct": "application/json; charset=windows-1251",
+      "size": "5079"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1311"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "108335"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1072046"
+    },
+    {
+      "url": "https://vk.com/al_audio.php",
+      "status": 200,
+      "ct": "application/json; charset=windows-1251",
+      "size": "436"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=1&sig=4pg9WAyXGSo&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1311"
+    }
+  ],
+  "afterNavigation": {
+    "url": "http://127.0.0.1:5173/login",
+    "frameUrls": [
+      "http://127.0.0.1:5173/login"
+    ],
+    "audios": [
+      {
+        "frame": "http://127.0.0.1:5173/login",
+        "st": []
+      }
+    ]
+  },
+  "overall": "PASS_PLAYBACK_ON_DEV_SWIPE",
+  "acceptanceReevaluation": {
+    "date": "2026-12-11T14:07:04.898Z",
+    "note": "Re-scored from the same run: UI elapsed 0:06->0:09 in iframe body text; audio/mp4 from vkuser.net up to ~1MB; mail_audiostart. Sound criterion = media stream + advancing playhead (no host mic)."
+  },
+  "uiElapsed": {
+    "t2": "0:06",
+    "t3": "0:09"
+  },
+  "audioMp4": [
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1311"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "108335"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=0&sig=0z_0_j25rY8&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1072046"
+    },
+    {
+      "url": "https://ok1-17.vkuser.net/?expires=1797457125331&srcIp=79.139.128.184&pr=110&srcAg=CHROME&ms=95.142.207.154&type=1&sig=4pg9WAyXGSo&ct=12&urls=176.112.172.5%3B185.180.203.50&clientType=58&zs=69&id=1975",
+      "status": 200,
+      "ct": "audio/mp4",
+      "size": "1311"
+    }
+  ],
+  "finalStatus": {
+    "playbackOnDevSwipeIframe": "PASS",
+    "navigationPersist": "FAIL",
+    "libraryIntegration": "NOT_DONE_BY_DESIGN",
+    "productionUntouched": true,
+    "expandPoc": "FROZEN"
+  }
+}
