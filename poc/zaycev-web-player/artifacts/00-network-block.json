@@ -1,0 +1,5 @@
+{
+  "host": "zaycev.net",
+  "error": "Error: page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/\nCall log:\n  - navigating to \"https://zaycev.net/\", waiting until \"domcontentloaded\"\n",
+  "hint": "TCP may succeed while TLS handshake resets on happ-xray path"
+}

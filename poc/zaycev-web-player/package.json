@@ -1,0 +1,14 @@
+{
+  "name": "zaycev-web-player-poc",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "DEV PoC: Zaycev.net official web player via browser (no stream extraction)",
+  "scripts": {
+    "explore": "node explore.mjs",
+    "poc": "npx --yes serve -p 8799 ."
+  },
+  "devDependencies": {
+    "playwright": "^1.58.0"
+  }
+}

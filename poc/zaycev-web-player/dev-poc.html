@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zaycev web player — DEV PoC</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #0f1419;
+        --panel: #182029;
+        --fg: #f3f6f9;
+        --muted: #9aa7b5;
+        --accent: #3d8bfd;
+        --warn: #e6a23c;
+        --ok: #3fbf7f;
+        --border: #2a3642;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: radial-gradient(1200px 600px at 20% -10%, #1c2a3a, var(--bg));
+        color: var(--fg);
+        min-height: 100vh;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 24px 16px 48px;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0 0 8px;
+      }
+      p {
+        color: var(--muted);
+        line-height: 1.45;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 16px 0;
+      }
+      button,
+      a.btn {
+        appearance: none;
+        border: 0;
+        border-radius: 12px;
+        padding: 12px 16px;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        color: #fff;
+        background: var(--accent);
+      }
+      button.secondary,
+      a.btn.secondary {
+        background: transparent;
+        color: var(--fg);
+        border: 1px solid var(--border);
+      }
+      .panel {
+        margin-top: 20px;
+        padding: 16px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: color-mix(in srgb, var(--panel) 92%, transparent);
+      }
+      .badge {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+      }
+      .badge.ok {
+        background: color-mix(in srgb, var(--ok) 25%, transparent);
+        color: var(--ok);
+      }
+      .badge.fail {
+        background: color-mix(in srgb, #e35d6a 25%, transparent);
+        color: #ff8a95;
+      }
+      .badge.warn {
+        background: color-mix(in srgb, var(--warn) 25%, transparent);
+        color: var(--warn);
+      }
+      label {
+        display: block;
+        font-size: 0.85rem;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      input {
+        width: 100%;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: #0c1116;
+        color: var(--fg);
+        padding: 12px 14px;
+        font: inherit;
+      }
+      iframe {
+        width: 100%;
+        height: 420px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: #000;
+        margin-top: 12px;
+      }
+      code {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 0.85em;
+      }
+      ul {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Zaycev web player — DEV PoC</h1>
+      <p>
+        Эксперимент без API-стримов: только штатный сайт
+        <code>zaycev.net</code>. Production-источники Swipe Music не
+        затрагиваются.
+      </p>
+
+      <div class="panel">
+        <label for="query">Поиск на Zaycev.net</label>
+        <input id="query" value="Наутилус Крылья" />
+        <div class="row">
+          <button id="openSearch" type="button">
+            Открыть поиск во вкладке
+          </button>
+          <button id="openHome" type="button" class="secondary">
+            Открыть zaycev.net
+          </button>
+          <button id="tryIframe" type="button" class="secondary">
+            Попробовать iframe
+          </button>
+        </div>
+        <p>
+          Подтверждённый рабочий вариант при недоступности встраивания:
+          <strong>отдельная вкладка</strong> со штатным плеером сайта. Play /
+          Pause / Next — только внутри UI Zaycev.
+        </p>
+      </div>
+
+      <div class="panel">
+        <p>
+          Статус управления из Swipe Music:
+          <span class="badge fail">FAIL</span>
+        </p>
+        <div class="row">
+          <button type="button" class="secondary" disabled>Play</button>
+          <button type="button" class="secondary" disabled>Pause</button>
+          <button type="button" class="secondary" disabled>Next</button>
+        </div>
+        <p>
+          Кнопки намеренно disabled: cross-origin iframe нельзя скриптовать
+          (same-origin policy). Публичного postMessage API у плеера Zaycev в
+          рамках PoC не обнаружено.
+        </p>
+        <iframe
+          id="frame"
+          title="Zaycev iframe probe"
+          sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
+          referrerpolicy="no-referrer-when-downgrade"
+        ></iframe>
+        <p id="frameNote"></p>
+      </div>
+
+      <div class="panel">
+        <h2 style="margin: 0 0 8px; font-size: 1.1rem">Чеклист PoC</h2>
+        <ul>
+          <li>
+            Поиск:
+            <span class="badge ok">PASS (remote)</span> —
+            <code>/search.html?query_search=…</code>
+          </li>
+          <li>
+            Play через штатную кнопку:
+            <span class="badge warn">BLOCKED_NETWORK</span> — локальный TLS к
+            apex <code>zaycev.net</code> обрывается
+          </li>
+          <li>
+            Embed по §6.1:
+            <span class="badge warn">лицензия есть</span>, живой iframe на этой
+            машине не проверен из‑за сети
+          </li>
+          <li>
+            Управление Play/Pause/Next из Swipe:
+            <span class="badge fail">FAIL</span>
+          </li>
+        </ul>
+      </div>
+    </main>
+    <script>
+      const queryInput = document.getElementById('query')
+      const frame = document.getElementById('frame')
+      const frameNote = document.getElementById('frameNote')
+
+      function searchUrl(q) {
+        return (
+          'https://zaycev.net/search.html?query_search=' +
+          encodeURIComponent(q.trim() || 'Наутилус Крылья')
+        )
+      }
+
+      document.getElementById('openHome').addEventListener('click', () => {
+        window.open('https://zaycev.net/', '_blank', 'noopener,noreferrer')
+      })
+
+      document.getElementById('openSearch').addEventListener('click', () => {
+        window.open(searchUrl(queryInput.value), '_blank', 'noopener,noreferrer')
+      })
+
+      document.getElementById('tryIframe').addEventListener('click', () => {
+        const url = searchUrl(queryInput.value)
+        frame.removeAttribute('sandbox')
+        frame.setAttribute(
+          'sandbox',
+          'allow-scripts allow-same-origin allow-popups allow-forms allow-presentation',
+        )
+        frame.src = url
+        frameNote.textContent =
+          'iframe загружает официальный URL. Если страница пустая — сайт режет framing (XFO/CSP) или сеть/TLS недоступны. Управление из родителя всё равно невозможно.'
+        try {
+          // Probe only; cross-origin will throw — that is the result.
+          void frame.contentWindow.location.href
+          frameNote.textContent += ' same-origin access unexpectedly allowed.'
+        } catch (error) {
+          frameNote.textContent +=
+            ' Cross-origin blocked (ожидаемо): ' + String(error.message || error)
+        }
+      })
+    </script>
+  </body>
+</html>
