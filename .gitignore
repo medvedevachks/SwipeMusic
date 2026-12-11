@@ -15,11 +15,13 @@ dev-dist
 .certs/
 .env
 poc/**/.env
-# PoC runtime dumps may contain hosts/tokens — allow only redacted result.json
+# PoC runtime dumps may contain hosts/tokens — allow redacted results + screenshots
 poc/**/artifacts/**
 !poc/**/artifacts/.gitkeep
 !poc/**/artifacts/result.json
 !poc/**/artifacts/result.example.json
+!poc/**/artifacts/*.png
+!poc/**/artifacts/*.md
 dist-ssr
 *.local
 

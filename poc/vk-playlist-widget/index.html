@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VK-MUSIC-03 — official playlist widget</title>
+    <script src="https://vk.com/js/api/openapi.js?169" type="text/javascript"></script>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #12141a;
+        color: #e8eaed;
+      }
+      h1 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin: 0 0 8px;
+      }
+      p,
+      li {
+        font-size: 0.95rem;
+        line-height: 1.45;
+        color: #b8bec8;
+      }
+      .meta {
+        margin: 0 0 20px;
+        max-width: 52rem;
+      }
+      code {
+        font-size: 0.85em;
+        color: #c5d0ff;
+      }
+      #vk_playlist_-147845620_5 {
+        max-width: 560px;
+        min-height: 220px;
+        background: #1a1d24;
+      }
+      #log {
+        margin-top: 20px;
+        padding: 12px;
+        border: 1px solid #2a2f3a;
+        border-radius: 8px;
+        background: #0e1014;
+        white-space: pre-wrap;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        max-width: 56rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>VK-MUSIC-03 — официальный виджет плейлиста</h1>
+    <div class="meta">
+      <p>
+        Источник конструктора:
+        <a href="https://dev.vk.ru/ru/widgets/playlist" rel="noreferrer" target="_blank"
+          >dev.vk.ru/ru/widgets/playlist</a
+        >
+      </p>
+      <p>
+        Публичный плейлист из конструктора:
+        <code>https://vk.ru/music/playlist/-147845620_5_c09c1c34cdf7190efb</code>
+      </p>
+      <p>
+        Embed:
+        <code
+          >VK.Widgets.Playlist('vk_playlist_-147845620_5', -147845620, 5,
+          'c09c1c34cdf7190efb')</code
+        >
+      </p>
+      <p>
+        Документация: первые 5 треков можно слушать на сайте; полный список — на
+        vk.ru. Закрытые API / чужие токены не используются.
+      </p>
+    </div>
+
+    <div id="vk_playlist_-147845620_5"></div>
+
+    <div id="log">init…</div>
+
+    <script type="text/javascript">
+      const logEl = document.getElementById('log')
+      const lines = []
+      function log(msg) {
+        const stamp = new Date().toISOString()
+        lines.push(stamp + '  ' + msg)
+        logEl.textContent = lines.join('\n')
+        console.log('[vk-music-03]', msg)
+      }
+
+      window.__vkMusic03 = {
+        widgetReady: false,
+        iframeCount: 0,
+        audioElements: 0,
+        lastProbe: null,
+      }
+
+      function probeMedia() {
+        const iframes = Array.from(document.querySelectorAll('iframe'))
+        const audios = Array.from(document.querySelectorAll('audio'))
+        const probe = {
+          at: new Date().toISOString(),
+          iframeCount: iframes.length,
+          iframeSrcs: iframes.map((f) => f.src || f.getAttribute('src')),
+          audioInParent: audios.length,
+          // cross-origin iframe media is opaque; we only report parent DOM
+        }
+        window.__vkMusic03.lastProbe = probe
+        window.__vkMusic03.iframeCount = iframes.length
+        window.__vkMusic03.audioElements = audios.length
+        return probe
+      }
+
+      try {
+        VK.Widgets.Playlist(
+          'vk_playlist_-147845620_5',
+          -147845620,
+          5,
+          'c09c1c34cdf7190efb',
+        )
+        window.__vkMusic03.widgetReady = true
+        log('VK.Widgets.Playlist called (owner=-147845620, playlist=5)')
+      } catch (error) {
+        log('Widget init error: ' + (error && error.message ? error.message : error))
+      }
+
+      setTimeout(() => {
+        const p = probeMedia()
+        log(
+          'DOM probe: iframes=' +
+            p.iframeCount +
+            ' parent<audio>=' +
+            p.audioInParent +
+            ' srcs=' +
+            JSON.stringify(p.iframeSrcs),
+        )
+      }, 1500)
+
+      setInterval(() => {
+        probeMedia()
+      }, 2000)
+    </script>
+  </body>
+</html>
