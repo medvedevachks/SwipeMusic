@@ -1,0 +1,48 @@
+[
+  {
+    "label": "cdn225-home",
+    "status": 404,
+    "headers": {
+      "content-type": "application/octet-stream",
+      "x-frame-options": null,
+      "content-security-policy": null,
+      "server": "nginx",
+      "location": null
+    },
+    "bodyLen": 9,
+    "title": null,
+    "sample": "/404.html"
+  },
+  {
+    "label": "cdn225-search",
+    "status": 404,
+    "headers": {
+      "content-type": "text/html",
+      "x-frame-options": null,
+      "content-security-policy": null,
+      "server": "nginx",
+      "location": null
+    },
+    "bodyLen": 9,
+    "title": null,
+    "sample": "/404.html"
+  },
+  {
+    "label": "cdn226-home",
+    "status": 404,
+    "headers": {
+      "content-type": "application/octet-stream",
+      "x-frame-options": null,
+      "content-security-policy": null,
+      "server": "nginx",
+      "location": null
+    },
+    "bodyLen": 9,
+    "title": null,
+    "sample": "/404.html"
+  },
+  {
+    "label": "apex241-home",
+    "error": "ECONNRESET"
+  }
+]

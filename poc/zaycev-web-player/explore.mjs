@@ -78,9 +78,9 @@ async function detectPlayback(page) {
 }
 
 async function main() {
+  // No autoplay-policy override — reflect a normal browser gesture model.
   const browser = await chromium.launch({
     headless: true,
-    args: ['--autoplay-policy=no-user-gesture-required'],
   })
   const context = await browser.newContext({
     locale: 'ru-RU',

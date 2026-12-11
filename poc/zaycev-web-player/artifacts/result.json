@@ -1,34 +1,29 @@
 {
-  "search": "PASS_REMOTE",
-  "play": "BLOCKED_NETWORK",
-  "embed": "INCONCLUSIVE_LOCAL_LICENSE_OK",
-  "swipeControl": "FAIL",
-  "localPlaywright": {
-    "search": "FAIL",
-    "play": "FAIL",
-    "embed": "FAIL",
-    "error": "page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/"
+  "PLAY": "BLOCKED_NETWORK",
+  "EMBED": "BLOCKED_NETWORK",
+  "CONTROL_API": "NOT_SUPPORTED",
+  "PWA_USABLE_NOW": false,
+  "blocker": {
+    "code": "ERR_CONNECTION_CLOSED",
+    "host": "zaycev.net",
+    "ip": "176.58.34.241",
+    "detail": "TCP:443 OK; TLS ClientHello path resets before handshake. Reproduced in Node tls/fetch, Playwright Chromium, Playwright channel=chrome, system Chrome CDP, Cursor IDE browser. Not Playwright-specific."
   },
+  "evidence": [
+    "artifacts/diag/network-report.json",
+    "artifacts/diag/tls-reset-timeline.json",
+    "artifacts/diag/system-chrome-cdp.json",
+    "artifacts/diag/system-chrome-zaycev.png",
+    "artifacts/diag/system-chrome-example.png",
+    "VERDICT.md"
+  ],
   "notes": [
-    "Local Playwright/Chrome/Cursor Browser: TCP to zaycev.net:443 succeeds via happ-xray, TLS handshake fails (ECONNRESET / ERR_CONNECTION_CLOSED).",
-    "Local TLS OK for img.zaycev.net, api.zaycev.net, cdndl.zaycev.net.",
-    "Remote WebFetch: search.html?query_search=Наутилус Крылья → results page (see 02-search-remote.md).",
-    "Agreement §6.1 allows Site player embed(iframe) on third-party sites (see agreement-6.1.txt).",
-    "Best confirmed integration without stream extraction: open official zaycev.net UI in a separate tab (dev-poc.html).",
-    "Did not extract audio URLs, download media, bypass CAPTCHA/DRM, or scrape at scale.",
-    "Production Swipe Music sources were not modified."
-  ],
-  "limits": [
-    "Live Play click verification blocked until local TLS to apex zaycev.net works.",
-    "Cross-origin iframe: parent cannot call Play/Pause/Next inside zaycev.net player.",
-    "§6.1 licenses display via Site player embed; no documented public JS control API.",
-    "Autoplay policies require a user gesture."
-  ],
-  "screenshots": [
-    "99-error.png"
+    "Official track embed/share UI not reached — no invented embed URL.",
+    "No documented external Play/Pause mechanism found.",
+    "img/api/cdndl TLS OK; apex HTML VIP resets.",
+    "Production sources unchanged; no stream extraction."
   ],
   "timestamps": {
-    "startedAt": "2026-12-11T09:50:01.303Z",
-    "finishedAt": "2026-12-11T09:56:44.931Z"
+    "finishedAt": "2026-12-11T10:05:00.000Z"
   }
 }

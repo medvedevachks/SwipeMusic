@@ -1,0 +1,260 @@
+{
+  "startedAt": "2026-12-11T10:01:22.549Z",
+  "envProxy": {
+    "HTTP_PROXY": null,
+    "HTTPS_PROXY": null,
+    "ALL_PROXY": null,
+    "NO_PROXY": null,
+    "http_proxy": null,
+    "https_proxy": null
+  },
+  "dns": {
+    "zaycev.net": {
+      "A": [
+        "176.58.34.241"
+      ],
+      "AAAA": [],
+      "error": null,
+      "AAAA_error": "ENODATA"
+    },
+    "www.zaycev.net": {
+      "A": [
+        "176.58.34.241"
+      ],
+      "AAAA": [],
+      "error": null,
+      "AAAA_error": "ENODATA"
+    },
+    "img.zaycev.net": {
+      "A": [
+        "176.58.34.225",
+        "176.58.34.226"
+      ],
+      "AAAA": [],
+      "error": null,
+      "AAAA_error": "ENODATA"
+    },
+    "api.zaycev.net": {
+      "A": [
+        "176.58.34.215"
+      ],
+      "AAAA": [],
+      "error": null,
+      "AAAA_error": "ENODATA"
+    }
+  },
+  "tcp": {
+    "zaycev.net": {
+      "ipv4": {
+        "ok": true,
+        "ms": 5,
+        "family": 4
+      },
+      "ipv6": {
+        "ok": false,
+        "error": "ENOTFOUND",
+        "family": 6
+      }
+    },
+    "www.zaycev.net": {
+      "ipv4": {
+        "ok": true,
+        "ms": 2,
+        "family": 4
+      },
+      "ipv6": {
+        "ok": false,
+        "error": "ENOTFOUND",
+        "family": 6
+      }
+    },
+    "img.zaycev.net": {
+      "ipv4": {
+        "ok": true,
+        "ms": 2,
+        "family": 4
+      },
+      "ipv6": {
+        "ok": false,
+        "error": "ENOTFOUND",
+        "family": 6
+      }
+    },
+    "api.zaycev.net": {
+      "ipv4": {
+        "ok": true,
+        "ms": 3,
+        "family": 4
+      },
+      "ipv6": {
+        "ok": false,
+        "error": "ENOTFOUND",
+        "family": 6
+      }
+    }
+  },
+  "tls": {
+    "zaycev.net": {
+      "ok": false,
+      "error": "ECONNRESET",
+      "reason": null
+    },
+    "www.zaycev.net": {
+      "ok": false,
+      "error": "ECONNRESET",
+      "reason": null
+    },
+    "img.zaycev.net": {
+      "ok": true,
+      "ms": 28,
+      "protocol": "TLSv1.3",
+      "authorized": true,
+      "authorizationError": null,
+      "alpn": "http/1.1",
+      "peerCert": {
+        "subject": {
+          "CN": "*.zaycev.net"
+        },
+        "issuer": {
+          "C": "US",
+          "O": "Let's Encrypt",
+          "CN": "YE1"
+        },
+        "valid_to": "Feb 14 07:31:52 2027 GMT"
+      }
+    },
+    "api.zaycev.net": {
+      "ok": true,
+      "ms": 44,
+      "protocol": "TLSv1.2",
+      "authorized": true,
+      "authorizationError": null,
+      "alpn": "h2",
+      "peerCert": {
+        "subject": {
+          "CN": "*.zaycev.net"
+        },
+        "issuer": {
+          "C": "US",
+          "O": "Let's Encrypt",
+          "CN": "YE1"
+        },
+        "valid_to": "Feb 14 07:31:52 2027 GMT"
+      }
+    }
+  },
+  "fetch": {
+    "https://zaycev.net/": {
+      "ok": false,
+      "ms": 38,
+      "error": "ECONNRESET",
+      "cause": "Client network socket disconnected before secure TLS connection was established"
+    },
+    "https://www.zaycev.net/": {
+      "ok": false,
+      "ms": 35,
+      "error": "ECONNRESET",
+      "cause": "Client network socket disconnected before secure TLS connection was established"
+    },
+    "https://img.zaycev.net/static/97782/zayac.png": {
+      "ok": true,
+      "status": 200,
+      "ms": 66,
+      "contentType": "image/png",
+      "xfo": null,
+      "csp": null,
+      "bodyLen": 4411,
+      "titleHint": null
+    },
+    "https://api.zaycev.net/external/top?page=1": {
+      "ok": true,
+      "status": 200,
+      "ms": 47,
+      "contentType": "application/json",
+      "xfo": null,
+      "csp": null,
+      "bodyLen": 68,
+      "titleHint": null
+    },
+    "https://example.com/": {
+      "ok": true,
+      "status": 200,
+      "ms": 526,
+      "contentType": "text/html; charset=utf-8",
+      "xfo": null,
+      "csp": null,
+      "bodyLen": 577,
+      "titleHint": "Example Domain"
+    },
+    "https://www.google.com/": {
+      "ok": true,
+      "status": 200,
+      "ms": 398,
+      "contentType": "text/html; charset=ISO-8859-1",
+      "xfo": "SAMEORIGIN",
+      "csp": null,
+      "bodyLen": 92347,
+      "titleHint": "Google"
+    },
+    "https://github.com/": {
+      "ok": true,
+      "status": 200,
+      "ms": 789,
+      "contentType": "text/html; charset=utf-8",
+      "xfo": "deny",
+      "csp": "default-src 'none'; base-uri 'self'; child-src github.githubassets.com github.com/assets-cdn/worker/ github.com/assets/ gist.github.com/assets-cdn/worker/; connect-src 'self' uploads.github.com www.githubstatus.com collector.github.com raw.githubusercontent.com api.github.com github-cloud.s3.amazonaws.com github-production-repository-file-5c1aeb.s3.amazonaws.com github-production-upload-manifest-file-7fdce7.s3.amazonaws.com github-production-user-asset-6210df.s3.amazonaws.com *.rel.tunnels.api.visualstudio.com wss://*.rel.tunnels.api.visualstudio.com github.githubassets.com objects-origin.githubusercontent.com copilot-proxy.githubusercontent.com proxy.individual.githubcopilot.com proxy.business.githubcopilot.com proxy.enterprise.githubcopilot.com *.actions.githubusercontent.com wss://*.actions.githubusercontent.com productionresultssa0.blob.core.windows.net productionresultssa1.blob.core.windows.net productionresultssa2.blob.core.windows.net productionresultssa3.blob.core.windows.net productionresultssa4.blob.core.windows.net productionresultssa5.blob.core.windows.net productionresultssa6.blob.core.windows.net productionresultssa7.blob.core.windows.net productionresultssa8.blob.core.windows.net productionresultssa9.blob.core.windows.net productionresultssa10.blob.core.windows.net productionresultssa11.blob.core.windows.net productionresultssa12.blob.core.windows.net productionresultssa13.blob.core.windows.net productionresultssa14.blob.core.windows.net productionresultssa15.blob.core.windows.net productionresultssa16.blob.core.windows.net productionresultssa17.blob.core.windows.net productionresultssa18.blob.core.windows.net productionresultssa19.blob.core.windows.net productionresultssa30.blob.core.windows.net productionresultssa31.blob.core.windows.net productionresultssa32.blob.core.windows.net github-production-repository-image-32fea6.s3.amazonaws.com github-production-release-asset-2e65be.s3.amazonaws.com insights.github.com wss://alive.github.com wss://alive-staging.github.com api.githubcopilot.com api.individual.githubcopilot.com api.business.githubcopilot.com api.enterprise.githubcopilot.com wss://*.wps.githubcopilot.com wss://production-copilot-host.webpubsub.azure.com wss://production-copilot-host-centralus.webpubsub.azure.com wss://production-copilot-host-centralus-02.webpubsub.azure.com wss://production-copilot-host-westus.webpubsub.azure.com wss://production-copilot-host-westus3.webpubsub.azure.com wss://production-copilot-host-eastasia.webpubsub.azure.com wss://production-copilot-host-austriaeast.webpubsub.azure.com api.github.com/cmc_internal/api/ edge.fullstory.com rs.fullstory.com; font-src github.githubassets.com; form-action 'self' github.com gist.github.com copilot-workspace.githubnext.com objects-origin.githubusercontent.com; frame-ancestors 'none'; frame-src viewscreen.githubusercontent.com notebooks.githubusercontent.com www.youtube-nocookie.com; img-src 'self' data: blob: github.githubassets.com media.githubusercontent.com camo.githubusercontent.com identicons.github.com avatars.githubusercontent.com private-avatars.githubusercontent.com github-cloud.s3.amazonaws.com objects.githubusercontent.com release-assets.githubusercontent.com secured-user-images.githubusercontent.com user-images.githubusercontent.com private-user-images.githubusercontent.com opengraph.githubassets.com repository-images.githubusercontent.com marketplace-screenshots.githubusercontent.com copilotprodattachments.blob.core.windows.net/github-production-copilot-attachments/ github-production-user-asset-6210df.s3.amazonaws.com customer-stories-feed.github.com spotlights-feed.github.com explore-feed.github.com *.googleusercontent.com objects-origin.githubusercontent.com *.githubusercontent.com images.ctfassets.net/8aevphvgewt8/; manifest-src 'self'; media-src github.com user-images.githubusercontent.com secured-user-images.githubusercontent.com private-user-images.githubusercontent.com github-production-user-asset-6210df.s3.amazonaws.com gist.github.com github.githubassets.com assets.ctfassets.net/8aevphvgewt8/ videos.ctfassets.net/8aevphvgewt8/; script-src github.githubassets.com 'sha256-+D3+LhYz9bZBtsazCRSPxwl8FU0FMniY0oHhrensE04='; style-src 'unsafe-inline' github.githubassets.com; upgrade-insecure-requests; worker-src github.githubassets.com github.com/assets-cdn/worker/ github.com/assets/ gist.github.com/assets-cdn/worker/",
+      "bodyLen": 539367,
+      "titleHint": "GitHub · Change is constant. GitHub keeps you ahead. · GitHub · GitHub"
+    }
+  },
+  "playwright": {
+    "headless": {
+      "ok": false,
+      "ms": 214,
+      "error": "page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/"
+    },
+    "headlessControl": {
+      "ok": true,
+      "ms": 437,
+      "status": 200,
+      "url": "https://example.com/",
+      "title": "Example Domain",
+      "screenshot": "C:\\Users\\Крис\\SwipeMusic\\poc\\zaycev-web-player\\artifacts\\diag\\pw-headless-example.png"
+    }
+  },
+  "chromeChannel": {
+    "ok": false,
+    "ms": 488,
+    "error": "page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/"
+  },
+  "notes": [
+    "env proxy keys: {\"HTTP_PROXY\":null,\"HTTPS_PROXY\":null,\"ALL_PROXY\":null,\"NO_PROXY\":null,\"http_proxy\":null,\"https_proxy\":null}",
+    "DNS zaycev.net: A=176.58.34.241 AAAA=none",
+    "DNS www.zaycev.net: A=176.58.34.241 AAAA=none",
+    "DNS img.zaycev.net: A=176.58.34.225,176.58.34.226 AAAA=none",
+    "DNS api.zaycev.net: A=176.58.34.215 AAAA=none",
+    "TCP zaycev.net: v4={\"ok\":true,\"ms\":5,\"family\":4} v6={\"ok\":false,\"error\":\"ENOTFOUND\",\"family\":6}",
+    "TCP www.zaycev.net: v4={\"ok\":true,\"ms\":2,\"family\":4} v6={\"ok\":false,\"error\":\"ENOTFOUND\",\"family\":6}",
+    "TCP img.zaycev.net: v4={\"ok\":true,\"ms\":2,\"family\":4} v6={\"ok\":false,\"error\":\"ENOTFOUND\",\"family\":6}",
+    "TCP api.zaycev.net: v4={\"ok\":true,\"ms\":3,\"family\":4} v6={\"ok\":false,\"error\":\"ENOTFOUND\",\"family\":6}",
+    "TLS zaycev.net: {\"ok\":false,\"error\":\"ECONNRESET\",\"reason\":null}",
+    "TLS www.zaycev.net: {\"ok\":false,\"error\":\"ECONNRESET\",\"reason\":null}",
+    "TLS img.zaycev.net: {\"ok\":true,\"ms\":28,\"protocol\":\"TLSv1.3\",\"authorized\":true,\"authorizationError\":null,\"alpn\":\"http/1.1\",\"peerCert\":{\"subject\":{\"CN\":\"*.zaycev.net\"},\"issuer\":{\"C\":\"US\",\"O\":\"Let's Encrypt\",\"CN\":\"YE1\"},\"valid_to\":\"Feb 14 07:31:52 2027 GMT\"}}",
+    "TLS api.zaycev.net: {\"ok\":true,\"ms\":44,\"protocol\":\"TLSv1.2\",\"authorized\":true,\"authorizationError\":null,\"alpn\":\"h2\",\"peerCert\":{\"subject\":{\"CN\":\"*.zaycev.net\"},\"issuer\":{\"C\":\"US\",\"O\":\"Let's Encrypt\",\"CN\":\"YE1\"},\"valid_to\":\"Feb 14 07:31:52 2027 GMT\"}}",
+    "fetch https://zaycev.net/: {\"ok\":false,\"ms\":38,\"error\":\"ECONNRESET\",\"cause\":\"Client network socket disconnected before secure TLS connection was established\"}",
+    "fetch https://www.zaycev.net/: {\"ok\":false,\"ms\":35,\"error\":\"ECONNRESET\",\"cause\":\"Client network socket disconnected before secure TLS connection was established\"}",
+    "fetch https://img.zaycev.net/static/97782/zayac.png: {\"ok\":true,\"status\":200,\"ms\":66,\"contentType\":\"image/png\",\"xfo\":null,\"csp\":null,\"bodyLen\":4411,\"titleHint\":null}",
+    "fetch https://api.zaycev.net/external/top?page=1: {\"ok\":true,\"status\":200,\"ms\":47,\"contentType\":\"application/json\",\"xfo\":null,\"csp\":null,\"bodyLen\":68,\"titleHint\":null}",
+    "control fetch https://example.com/: status=200",
+    "control fetch https://www.google.com/: status=200",
+    "control fetch https://github.com/: status=200",
+    "playwright headless: {\"ok\":false,\"ms\":214,\"error\":\"page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/\"}",
+    "playwright control example.com: {\"ok\":true,\"ms\":437,\"status\":200,\"url\":\"https://example.com/\",\"title\":\"Example Domain\",\"screenshot\":\"C:\\\\Users\\\\Крис\\\\SwipeMusic\\\\poc\\\\zaycev-web-player\\\\artifacts\\\\diag\\\\pw-headless-example.png\"}",
+    "chrome channel: {\"ok\":false,\"ms\":488,\"error\":\"page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/\"}"
+  ],
+  "winHttpProxy": {
+    "ProxyEnable": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n    ProxyEnable    REG_DWORD    0x1",
+    "ProxyServer": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\r\n    ProxyServer    REG_SZ    127.0.0.1:10809"
+  },
+  "finishedAt": "2026-12-11T10:01:25.972Z"
+}

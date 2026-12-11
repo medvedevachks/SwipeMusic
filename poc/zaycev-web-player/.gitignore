@@ -2,3 +2,5 @@ node_modules/
 package-lock.json
 playwright-report/
 test-results/
+artifacts/diag/chrome-profile/
+artifacts/diag/chrome-debug-profile/

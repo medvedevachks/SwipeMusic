@@ -5,6 +5,7 @@
   "type": "module",
   "description": "DEV PoC: Zaycev.net official web player via browser (no stream extraction)",
   "scripts": {
+    "diagnose": "node diagnose-network.mjs",
     "explore": "node explore.mjs",
     "poc": "npx --yes serve -p 8799 ."
   },

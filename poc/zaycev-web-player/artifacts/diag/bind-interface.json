@@ -1,0 +1,24 @@
+{
+  "tcp": {
+    "192.168.1.76": {
+      "ok": true,
+      "localAddress": "192.168.1.76"
+    },
+    "172.19.0.1": {
+      "ok": true,
+      "localAddress": "172.19.0.1"
+    }
+  },
+  "tls": {
+    "192.168.1.76": {
+      "ok": false,
+      "localAddress": "192.168.1.76",
+      "error": "ECONNRESET"
+    },
+    "172.19.0.1": {
+      "ok": false,
+      "localAddress": "172.19.0.1",
+      "error": "ECONNRESET"
+    }
+  }
+}

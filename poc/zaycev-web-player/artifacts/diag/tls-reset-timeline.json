@@ -1,0 +1,77 @@
+[
+  {
+    "label": "apex-ip-sni-zaycev",
+    "ok": false,
+    "events": [
+      {
+        "t": 51,
+        "e": "end"
+      },
+      {
+        "t": 51,
+        "e": "error",
+        "code": "ECONNRESET",
+        "message": "Client network socket disconnected before secure TLS connection was established"
+      },
+      {
+        "t": 54,
+        "e": "close"
+      }
+    ]
+  },
+  {
+    "label": "cdn-ip-sni-zaycev",
+    "ok": true,
+    "events": [
+      {
+        "t": 27,
+        "e": "secure",
+        "protocol": "TLSv1.3",
+        "authorized": true,
+        "alpn": false
+      },
+      {
+        "t": 33,
+        "e": "end"
+      },
+      {
+        "t": 33,
+        "e": "close"
+      }
+    ]
+  },
+  {
+    "label": "cdn-ip-sni-img",
+    "ok": true,
+    "events": [
+      {
+        "t": 29,
+        "e": "secure",
+        "protocol": "TLSv1.3",
+        "authorized": true,
+        "alpn": false
+      },
+      {
+        "t": 38,
+        "e": "end"
+      },
+      {
+        "t": 38,
+        "e": "close"
+      }
+    ]
+  },
+  {
+    "label": "api-ip-sni-api",
+    "ok": true,
+    "events": [
+      {
+        "t": 31,
+        "e": "secure",
+        "protocol": "TLSv1.2",
+        "authorized": true,
+        "alpn": false
+      }
+    ]
+  }
+]
