@@ -1,10 +1,12 @@
 {
   "task": "VK-MUSIC-02",
-  "note": "Пример структуры. Реальный прогон пишет artifacts/result.json (часто gitignored). Копию без секретов можно закоммитить как result.committed.json после ручного ревью.",
+  "note": "Example only. Live probe writes artifacts/result.json.",
   "verdict": {
-    "overall": "BLOCKED_NO_CREDENTIALS",
-    "search": "BLOCKED",
-    "metadata": "BLOCKED",
-    "browserPlayableUrl": "BLOCKED"
+    "search": "NOT_RUN",
+    "metadata": "NOT_RUN",
+    "httpStreamReachable": "NOT_RUN",
+    "browserPlayback": "NOT_PROBED",
+    "overall": "INCONCLUSIVE_NO_TOKEN",
+    "reason": "No token supplied — inconclusive, not proof that Music is unavailable."
   }
 }

@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "probe": "node probe.mjs",
-    "test": "node --test probe.test.mjs"
+    "probe": "node probe.mjs"
   }
 }

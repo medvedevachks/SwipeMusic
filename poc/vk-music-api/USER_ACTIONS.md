@@ -1,44 +1,35 @@
-# Действия пользователя — VK-MUSIC-02
+# Действия — VK-MUSIC-02 (скорректировано)
 
-Нужен **только** токен **вашего** приложения. Пароль VK и чужие client_id не принимаем.
+## Сейчас **не** нужно
 
-## Шаги
+- Создавать VK ID / Standalone приложение «чтобы проверить audio» — стандартный токен **без** audio scope.
+- Подставлять `VK_CLIENT_ID` как доказательство происхождения токена.
+- Считать отсутствие `.env` доказательством, что Music недоступна.
+- Внедрять Kate / vkhost / password grant.
 
-1. Откройте кабинет VK ID / создание приложений:  
-   https://id.vk.ru/about/business  
-   (или актуальный раздел Standalone / сайт в VK для разработчиков).
+## Опционально на DEV (разрешённые пути)
 
-2. Создайте **своё** приложение (Standalone / сайт). Запомните **свой** `client_id`.
+1. **Playlist widget smoke**  
+   Взять публичный плейлист → конструктор виджета VK → вставить `owner_id` / `playlist_id` / `hash` в статическую HTML в `poc/` → проверить звук в браузере.
 
-3. Получите **user access token** для этого `client_id` официальным OAuth/Implicit своего приложения.  
-   - Не используйте Kate (`2685278`), VK Android (`2274003`), vkhost «VK Admin».  
-   - Не вводите логин/пароль VK в Swipe Music и не кладите пароль в `.env`.
+2. **Deep link**  
+   Карточка трека со ссылкой `vk.com/audio…` без API.
 
-4. Создайте файл `poc/vk-music-api/.env` (файл в `.gitignore`):
+3. **Партнёрский запрос в VK**  
+   Если нужен полный search → play → swipe как у Yandex — отдельное продуктовое решение, не код-обход.
+
+## Опциональный probe
+
+Если позже появится токен с **реально выданным** music/audio access (партнёрка):
 
 ```env
-VK_ACCESS_TOKEN=сюда_ваш_токен
-VK_CLIENT_ID=сюда_ваш_client_id
+VK_ACCESS_TOKEN=...
 VK_API_VERSION=5.199
 VK_POC_QUERY=test
 ```
 
-5. В каталоге PoC:
-
 ```bash
 node probe.mjs
-node --test probe.test.mjs
 ```
 
-6. Пришлите / закоммитьте обновлённый `artifacts/result.json` **без** полного токена (probe уже редактирует preview).
-
-## Ожидаемые исходы
-
-| `verdict.overall` | Значение |
-| --- | --- |
-| `PASS_SEARCH_AND_PLAY_PROBE` | Разрешённый токен реально даёт search + URL — можно обсуждать experimental adapter |
-| `BLOCKED_AUDIO_API` | Токен живой (`users.get` ок), но `audio.search` отвергнут — это и есть доказательство блока на официальном приложении |
-| `BLOCKED_FOREIGN_CLIENT` | В `.env` попал запрещённый client_id |
-| `BLOCKED_NO_CREDENTIALS` | Токен не задан |
-
-Любой исход кроме PASS — **не** имитируем интеграцию в UI.
+Смотреть поля `search`, `httpStreamReachable`, `browserPlayback` (**не** смешивать HTTP и browser).

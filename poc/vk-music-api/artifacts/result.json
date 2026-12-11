@@ -1,28 +1,24 @@
 {
   "task": "VK-MUSIC-02",
-  "startedAt": "2026-12-11T11:34:08.372Z",
+  "startedAt": "2026-12-11T11:40:09.918Z",
   "apiVersion": "5.199",
   "query": "test",
   "credentials": {
     "hasToken": false,
     "tokenPreview": null,
-    "clientId": null,
-    "clientAllowed": true,
-    "clientBlockReason": null
+    "note": "Origin of the token (which OAuth client issued it) cannot be proven from env. VK_CLIENT_ID is not checked."
   },
   "steps": {},
   "verdict": {
-    "search": "BLOCKED",
-    "metadata": "BLOCKED",
-    "browserPlayableUrl": "BLOCKED",
-    "overall": "BLOCKED_NO_CREDENTIALS",
-    "reason": "Нет VK_ACCESS_TOKEN. Нужен токен собственного приложения (VK ID Standalone), не Kate/VK Android и не пароль VK."
+    "search": "NOT_RUN",
+    "metadata": "NOT_RUN",
+    "httpStreamReachable": "NOT_RUN",
+    "browserPlayback": "NOT_PROBED",
+    "overall": "INCONCLUSIVE_NO_TOKEN",
+    "reason": "VK_ACCESS_TOKEN не задан. Probe не запускался. Это не доказательство недоступности VK Music и не требование создать VK ID приложение."
   },
-  "nextUserActions": [
-    "Создайте Standalone-приложение в VK ID: https://id.vk.ru/about/business",
-    "Получите user access token только для своего client_id (Implicit/OAuth своего приложения).",
-    "Запишите в poc/vk-music-api/.env: VK_ACCESS_TOKEN=... и VK_CLIENT_ID=<ваш id>.",
-    "Не используйте client_id 2685278 / 2274003 и не передавайте логин/пароль VK в Swipe.",
-    "Снова: node probe.mjs"
-  ]
+  "interpretation": {
+    "noTokenMeans": "INCONCLUSIVE — probe not executed. Does NOT prove VK Music is unavailable.",
+    "standardVkIdTokenMeans": "Expected to lack audio scope; creating a VK ID app just to re-check is not required."
+  }
 }

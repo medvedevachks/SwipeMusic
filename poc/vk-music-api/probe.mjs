@@ -1,19 +1,18 @@
 /**
- * VK-MUSIC-02 — изолированный DEV-probe.
+ * VK-MUSIC-02 — изолированный DEV-probe (опциональный).
  *
- * Правила:
- * - только собственный VK_ACCESS_TOKEN (+ опционально свой VK_CLIENT_ID);
- * - без чужих client_id, без логина/пароля VK, без скачивания файлов;
- * - без моков: PASS только при реальном ответе API с треками и URL.
+ * Важно:
+ * - отсутствие VK_ACCESS_TOKEN ≠ доказательство недоступности VK Music;
+ * - стандартный VK ID / Standalone token не даёт audio scope — создавать
+ *   приложение «ради проверки» бессмысленно;
+ * - HTTP Range к stream URL ≠ browser playback;
+ * - без обхода auth (нет password grant, нет чужих клиентских секретов).
  *
- * Usage:
- *   node probe.mjs
- *   # или с env из poc/vk-music-api/.env (не коммитить)
+ * Usage: node probe.mjs
  */
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { assertAllowedClientId } from './forbiddenClients.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ARTIFACTS = join(__dirname, 'artifacts')
@@ -23,9 +22,7 @@ const SEARCH_QUERY = process.env.VK_POC_QUERY?.trim() || 'test'
 
 function loadDotEnv() {
   const path = join(__dirname, '.env')
-  if (!existsSync(path)) {
-    return
-  }
+  if (!existsSync(path)) return
   const text = readFileSync(path, 'utf8')
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
@@ -113,12 +110,23 @@ function writeArtifact(name, data) {
   return path
 }
 
+function emptyVerdict() {
+  return {
+    search: 'NOT_RUN',
+    metadata: 'NOT_RUN',
+    /** HTTP Reachability of stream URL (Range/GET). Not browser playback. */
+    httpStreamReachable: 'NOT_RUN',
+    /** Real in-browser <audio>/MSE play — never claimed from this Node probe. */
+    browserPlayback: 'NOT_PROBED',
+    overall: 'INCONCLUSIVE',
+    reason: null,
+  }
+}
+
 async function main() {
   loadDotEnv()
 
   const token = process.env.VK_ACCESS_TOKEN?.trim() || ''
-  const clientId = process.env.VK_CLIENT_ID?.trim() || ''
-  const clientCheck = assertAllowedClientId(clientId)
 
   const result = {
     task: 'VK-MUSIC-02',
@@ -128,77 +136,46 @@ async function main() {
     credentials: {
       hasToken: Boolean(token),
       tokenPreview: token ? redactToken(token) : null,
-      clientId: clientCheck.clientId,
-      clientAllowed: clientCheck.ok,
-      clientBlockReason: clientCheck.ok ? null : clientCheck.reason,
+      note:
+        'Origin of the token (which OAuth client issued it) cannot be proven from env. VK_CLIENT_ID is not checked.',
     },
     steps: {},
-    verdict: {
-      search: 'NOT_RUN',
-      metadata: 'NOT_RUN',
-      browserPlayableUrl: 'NOT_RUN',
-      overall: 'BLOCKED',
-      reason: null,
+    verdict: emptyVerdict(),
+    interpretation: {
+      noTokenMeans:
+        'INCONCLUSIVE — probe not executed. Does NOT prove VK Music is unavailable.',
+      standardVkIdTokenMeans:
+        'Expected to lack audio scope; creating a VK ID app just to re-check is not required.',
     },
-    nextUserActions: [],
-  }
-
-  if (!clientCheck.ok) {
-    result.verdict.overall = 'BLOCKED_FOREIGN_CLIENT'
-    result.verdict.reason = clientCheck.message
-    result.verdict.search = 'BLOCKED'
-    result.verdict.metadata = 'BLOCKED'
-    result.verdict.browserPlayableUrl = 'BLOCKED'
-    writeArtifact('result.json', result)
-    console.error(result.verdict.reason)
-    process.exitCode = 3
-    return
   }
 
   if (!token) {
-    result.verdict.overall = 'BLOCKED_NO_CREDENTIALS'
+    result.verdict.overall = 'INCONCLUSIVE_NO_TOKEN'
     result.verdict.reason =
-      'Нет VK_ACCESS_TOKEN. Нужен токен собственного приложения (VK ID Standalone), не Kate/VK Android и не пароль VK.'
-    result.verdict.search = 'BLOCKED'
-    result.verdict.metadata = 'BLOCKED'
-    result.verdict.browserPlayableUrl = 'BLOCKED'
-    result.nextUserActions = [
-      'Создайте Standalone-приложение в VK ID: https://id.vk.ru/about/business',
-      'Получите user access token только для своего client_id (Implicit/OAuth своего приложения).',
-      'Запишите в poc/vk-music-api/.env: VK_ACCESS_TOKEN=... и VK_CLIENT_ID=<ваш id>.',
-      'Не используйте client_id 2685278 / 2274003 и не передавайте логин/пароль VK в Swipe.',
-      'Снова: node probe.mjs',
-    ]
+      'VK_ACCESS_TOKEN не задан. Probe не запускался. Это не доказательство недоступности VK Music и не требование создать VK ID приложение.'
     writeArtifact('result.json', result)
-    console.error(result.verdict.reason)
-    console.error('\nNext:')
-    for (const step of result.nextUserActions) {
-      console.error(`- ${step}`)
-    }
-    process.exitCode = 2
+    console.log(JSON.stringify(result.verdict, null, 2))
+    console.log(
+      '\nNote: без токена с реальным audio access вывод по music API остаётся inconclusive. См. CONCLUSIONS.md',
+    )
+    process.exitCode = 0
     return
   }
 
-  // 1) Профиль — доказывает, что токен живой (не music).
-  const profile = await vkMethod('users.get', token, {
-    fields: 'photo_50',
-  })
+  const profile = await vkMethod('users.get', token, { fields: 'photo_50' })
   result.steps.usersGet = sanitizeVkPayload(profile)
   const profileOk =
     Array.isArray(profile.response) && profile.response.length > 0
   if (!profileOk) {
-    result.verdict.overall = 'BLOCKED_TOKEN_INVALID'
+    result.verdict.overall = 'TOKEN_INVALID'
     result.verdict.reason =
       'users.get не вернул профиль — токен недействителен или отозван.'
-    result.verdict.search = 'BLOCKED'
-    result.verdict.metadata = 'BLOCKED'
-    result.verdict.browserPlayableUrl = 'BLOCKED'
+    result.verdict.search = 'NOT_RUN'
     writeArtifact('result.json', result)
     process.exitCode = 4
     return
   }
 
-  // 2) Поиск — ключевое доказательство music access.
   const search = await vkMethod('audio.search', token, {
     q: SEARCH_QUERY,
     count: 5,
@@ -207,27 +184,27 @@ async function main() {
   })
   result.steps.audioSearch = sanitizeVkPayload(search, { summarizeItems: true })
 
-  const searchError = search.error
-  const searchItems = search.response?.items
-  if (searchError) {
+  if (search.error) {
     result.verdict.search = 'FAIL'
     result.verdict.metadata = 'FAIL'
-    result.verdict.browserPlayableUrl = 'FAIL'
-    result.verdict.overall = 'BLOCKED_AUDIO_API'
-    result.verdict.reason = `audio.search error ${searchError.error_code}: ${searchError.error_msg}`
-    // Дополнительно audio.get для полноты артефакта.
+    result.verdict.httpStreamReachable = 'NOT_RUN'
+    result.verdict.browserPlayback = 'NOT_PROBED'
+    result.verdict.overall = 'AUDIO_API_DENIED'
+    result.verdict.reason = `audio.search error ${search.error.error_code}: ${search.error.error_msg}`
     const owned = await vkMethod('audio.get', token, { count: 3 })
     result.steps.audioGet = sanitizeVkPayload(owned, { summarizeItems: true })
     writeArtifact('result.json', result)
+    console.log(JSON.stringify(result.verdict, null, 2))
     process.exitCode = 5
     return
   }
 
+  const searchItems = search.response?.items
   if (!Array.isArray(searchItems) || searchItems.length === 0) {
     result.verdict.search = 'FAIL_EMPTY'
-    result.verdict.overall = 'BLOCKED_EMPTY_SEARCH'
+    result.verdict.overall = 'AUDIO_SEARCH_EMPTY'
     result.verdict.reason =
-      'audio.search ответил без error, но items пуст — для PASS нужны треки.'
+      'audio.search без error, но items пуст — для search PASS нужны треки.'
     writeArtifact('result.json', result)
     process.exitCode = 6
     return
@@ -240,52 +217,57 @@ async function main() {
   result.verdict.metadata =
     meta?.artist && meta?.title ? 'PASS' : 'FAIL_INCOMPLETE_METADATA'
 
-  // 3) URL для браузерного <audio> — без скачивания файла.
   if (!meta?.hasUrl) {
-    result.verdict.browserPlayableUrl = 'FAIL_NO_URL'
-    result.verdict.overall = 'BLOCKED_NO_STREAM_URL'
+    result.verdict.httpStreamReachable = 'FAIL_NO_URL'
+    result.verdict.browserPlayback = 'NOT_PROBED'
+    result.verdict.overall = 'SEARCH_OK_NO_STREAM_URL'
     result.verdict.reason =
-      'Метаданные есть, но url отсутствует — воспроизведение в браузере невозможно.'
+      'Метаданные есть, url отсутствует. Browser playback не проверялся.'
     writeArtifact('result.json', result)
     process.exitCode = 7
     return
   }
 
-  // HEAD/Range probe — не сохраняем тело.
-  let playProbe = { ok: false }
+  // HTTP reachability only — NOT browser playback.
+  let httpProbe = { reachable: false }
   try {
     const head = await fetch(first.url, {
       method: 'GET',
       headers: { Range: 'bytes=0-1' },
       redirect: 'follow',
     })
-    playProbe = {
-      ok: head.ok || head.status === 206,
+    httpProbe = {
+      reachable: head.ok || head.status === 206,
       status: head.status,
       contentType: head.headers.get('content-type'),
-      // не читаем и не пишем body на диск
     }
-    // drain minimally then cancel
     void head.body?.cancel?.()
   } catch (error) {
-    playProbe = {
-      ok: false,
+    httpProbe = {
+      reachable: false,
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  result.steps.streamProbe = playProbe
-  result.verdict.browserPlayableUrl = playProbe.ok ? 'PASS' : 'FAIL_STREAM_HTTP'
+  result.steps.httpStreamProbe = httpProbe
+  result.verdict.httpStreamReachable = httpProbe.reachable
+    ? 'HTTP_OK'
+    : 'HTTP_FAIL'
+  result.verdict.browserPlayback = 'NOT_PROBED'
 
-  if (result.verdict.metadata === 'PASS' && playProbe.ok) {
-    result.verdict.overall = 'PASS_SEARCH_AND_PLAY_PROBE'
+  if (result.verdict.metadata === 'PASS' && httpProbe.reachable) {
+    result.verdict.overall = 'SEARCH_AND_HTTP_OK'
     result.verdict.reason =
-      'Реальный audio.search + метаданные + HTTP-доступность stream URL (файл не скачивался).'
+      'audio.search + метаданные + HTTP-доступность URL. Browser playback отдельно (нужен браузерный harness).'
     process.exitCode = 0
-  } else {
-    result.verdict.overall = 'BLOCKED_PLAYBACK'
+  } else if (result.verdict.metadata === 'PASS') {
+    result.verdict.overall = 'SEARCH_OK_HTTP_FAIL'
     result.verdict.reason =
-      'Поиск/метаданные частично ок, но stream URL недоступен для браузера.'
+      'Поиск/метаданные ок, HTTP к URL не прошёл. Browser playback не проверялся.'
     process.exitCode = 8
+  } else {
+    result.verdict.overall = 'PARTIAL'
+    result.verdict.reason = 'Неполный набор метаданных при наличии items.'
+    process.exitCode = 9
   }
 
   writeArtifact('result.json', result)
@@ -294,9 +276,7 @@ async function main() {
 
 function sanitizeVkPayload(payload, options = {}) {
   if (!payload || typeof payload !== 'object') return payload
-  const out = {
-    httpStatus: payload.httpStatus ?? null,
-  }
+  const out = { httpStatus: payload.httpStatus ?? null }
   if (payload.error) {
     out.error = {
       error_code: payload.error.error_code,
@@ -338,7 +318,7 @@ function sanitizeVkPayload(payload, options = {}) {
 main().catch((error) => {
   const failed = {
     task: 'VK-MUSIC-02',
-    overall: 'BLOCKED_EXCEPTION',
+    overall: 'PROBE_EXCEPTION',
     reason: error instanceof Error ? error.message : String(error),
   }
   writeArtifact('result.json', failed)

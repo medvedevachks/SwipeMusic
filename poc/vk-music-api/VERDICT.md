@@ -1,4 +1,4 @@
-# VK-MUSIC-02 Verdict
+# VK-MUSIC-02 Verdict (corrected)
 
 Date: 2026-12-11  
 Branch: `feature/vk-music-02-experimental`
@@ -7,37 +7,29 @@ Branch: `feature/vk-music-02-experimental`
 
 | Item | Verdict |
 | --- | --- |
-| Reference analysis (vkpymusic / vk-music-bot-api) | **DONE** |
-| Allowed-credentials search (`audio.search`) | **BLOCKED_NO_CREDENTIALS** (нет своего `VK_ACCESS_TOKEN` в среде) |
-| Metadata | **NOT_RUN** (нужен токен) |
-| Browser stream probe | **NOT_RUN** (нужен токен) |
-| Wire `VKMusicAdapter` into DEV Swipe | **NOT_DONE** (нет доказательства разрешённого music access) |
+| Reference analysis | **DONE** |
+| Node probe without token | **`INCONCLUSIVE_NO_TOKEN`** — не доказательство недоступности Music |
+| Standard VK ID / Standalone audio scope | **Отсутствует** (документация scopes) — приложение «ради проверки» **не требуем** |
+| `VK_CLIENT_ID` as token-origin proof | **REMOVED** (ложное доказательство) |
+| HTTP Range vs browser play | **Разделены**: Range → `httpStreamReachable`; browser → только `NOT_PROBED` / отдельный harness |
+| Wire `VKMusicAdapter` | **NOT_DONE** |
 | Full swipe → catalog → replay | **NOT_DONE** |
-| Usable in Swipe Music now? | **No** |
+| Usable full VK Music in Swipe now? | **No** (нет разрешённого API) |
+| Partial official widget / deep link on DEV? | **Да, технически** — см. `CONCLUSIONS.md` |
 
-## Why not fake PASS
+## Correct reading of previous `BLOCKED_NO_CREDENTIALS`
 
-Референсы получают music только через:
+Статус означал только: «токен не подан в probe».  
+Он **не** означал: «VK Music нельзя подключить никак».
 
-1. Password grant + **чужой** `client_id` `2274003` / `2685278` (vkpymusic), или  
-2. Токен «VK Admin» с vkhost + UA Android (vk-music-bot-api).
+## Evidence
 
-Задание явно запрещает чужие `client_id` и передачу паролей VK в Swipe.  
-Официальный VK ID **не** выдаёт music scope.  
-Поэтому без **вашего** user token своего приложения нельзя честно поставить `PASS_SEARCH_AND_PLAY_PROBE`.
+- `CONCLUSIONS.md` — матрица DEV / permission / unavailable  
+- `REPORT.md` — референсы + ограничения  
+- `artifacts/result.json` — актуальный прогон (`INCONCLUSIVE_NO_TOKEN`)  
+- Production не менялся  
 
-## Evidence in repo
+## Next
 
-- `REPORT.md` — разбор референсов, ограничения, сессии, риски.
-- `forbiddenClients.mjs` — отказ Kate/VK Android.
-- `artifacts/result.json` — фактический прогон probe (см. `overall`).
-- `npm test` в этой папке — denylist / no embedded secrets.
-
-## Adapter decision
-
-`src/sources/adapters/vk-music` **не** расширялся под «успешную» интеграцию.  
-Подключение к DEV Swipe Music — только после `overall: PASS_SEARCH_AND_PLAY_PROBE` на своём токене.
-
-## Next (user)
-
-См. `USER_ACTIONS.md`. После заполнения `.env` снова: `node probe.mjs`.
+Не создавать VK ID app для этой проверки.  
+Опционально: widget smoke / deep-link UX на DEV; партнёрский запрос к VK для полного API.
