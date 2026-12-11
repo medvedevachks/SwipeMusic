@@ -1,0 +1,40 @@
+{
+  "task": "VK-BOT-01",
+  "startedAt": "2026-12-11T16:37:55.417Z",
+  "apiVersion": "5.199",
+  "query": "test",
+  "policy": {
+    "noPasswordGrant": true,
+    "noForeignOauthClients": true,
+    "noOfficialClientSpoof": true,
+    "referenceRejected": "TraftG/vk-music-bot-api uses vkhost Admin + VKAndroidApp UA — not used here",
+    "stack": "Node.js (poc server), not FastAPI/MongoDB"
+  },
+  "credentials": {
+    "hasToken": false,
+    "tokenPreview": null
+  },
+  "scenarios": {
+    "search": {
+      "status": "INCONCLUSIVE_NO_TOKEN"
+    },
+    "getByIdPlayback": {
+      "status": "INCONCLUSIVE_NO_TOKEN",
+      "browserPlayback": "NOT_PROBED"
+    },
+    "favoritesAndPlaylists": {
+      "status": "INCONCLUSIVE_NO_TOKEN"
+    }
+  },
+  "steps": {
+    "unauthenticatedAudioSearch": {
+      "httpStatus": 200,
+      "error": {
+        "error_code": 15,
+        "error_msg": "Access denied: token required"
+      }
+    }
+  },
+  "overall": "INCONCLUSIVE_NO_TOKEN",
+  "reason": "VK_ACCESS_TOKEN не задан в poc/vk-bot-01/.env. Без разрешённого токена сценарии 1–3 не исполнялись. unauthenticatedAudioSearch зафиксирован."
+}

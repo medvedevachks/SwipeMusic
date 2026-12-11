@@ -1,0 +1,9 @@
+{
+  "name": "swipe-vk-bot-01-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "probe": "node probe.mjs",
+    "serve": "node server.mjs"
+  }
+}

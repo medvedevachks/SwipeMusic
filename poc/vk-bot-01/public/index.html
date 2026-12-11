@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VK-BOT-01 DEV</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0f1419;
+        --panel: #1a222c;
+        --text: #e7eef7;
+        --muted: #8b9bb0;
+        --accent: #3d8bfd;
+        --danger: #f07178;
+        --ok: #7fd99a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "Segoe UI", system-ui, sans-serif;
+        background: radial-gradient(1200px 600px at 10% -10%, #1b2a3d, var(--bg));
+        color: var(--text);
+        min-height: 100vh;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 24px 16px 64px;
+      }
+      h1 {
+        font-size: 1.35rem;
+        margin: 0 0 8px;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 0.9rem;
+        line-height: 1.45;
+        margin-bottom: 20px;
+      }
+      .status {
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: var(--panel);
+        margin-bottom: 16px;
+        font-size: 0.9rem;
+      }
+      .status.bad {
+        outline: 1px solid color-mix(in oklab, var(--danger) 50%, transparent);
+      }
+      .status.ok {
+        outline: 1px solid color-mix(in oklab, var(--ok) 45%, transparent);
+      }
+      form {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+      input[type='search'] {
+        flex: 1;
+        border: 1px solid #2c3a4a;
+        background: #121820;
+        color: var(--text);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 1rem;
+      }
+      button {
+        border: 0;
+        border-radius: 10px;
+        background: var(--accent);
+        color: white;
+        padding: 10px 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #2a3544;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        display: grid;
+        gap: 10px;
+      }
+      li {
+        display: grid;
+        grid-template-columns: 56px 1fr auto;
+        gap: 12px;
+        align-items: center;
+        background: var(--panel);
+        border-radius: 12px;
+        padding: 10px;
+      }
+      li img,
+      .ph {
+        width: 56px;
+        height: 56px;
+        border-radius: 8px;
+        object-fit: cover;
+        background: #243041;
+      }
+      .ph {
+        display: grid;
+        place-items: center;
+        color: var(--muted);
+        font-size: 0.7rem;
+      }
+      .t {
+        font-weight: 600;
+      }
+      .a {
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      audio {
+        width: 100%;
+        margin-top: 16px;
+      }
+      .err {
+        color: var(--danger);
+        white-space: pre-wrap;
+        font-size: 0.85rem;
+      }
+      h2 {
+        font-size: 1rem;
+        margin: 24px 0 10px;
+        color: var(--muted);
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>VK-BOT-01 · DEV</h1>
+      <p class="meta">
+        Поиск и Play через Node backend PoC (не FastAPI). Без имитации
+        официального клиента VK. Токен только из локального
+        <code>.env</code>. Подписанные URL в лог/Git не пишутся. Не часть
+        основной библиотеки Swipe.
+      </p>
+      <div id="status" class="status">Загрузка…</div>
+      <form id="searchForm">
+        <input
+          id="q"
+          type="search"
+          placeholder="Поиск трека"
+          value="test"
+          autocomplete="off"
+        />
+        <button type="submit">Искать</button>
+        <button type="button" class="secondary" id="libBtn">Библиотека</button>
+      </form>
+      <div id="error" class="err" hidden></div>
+      <audio id="player" controls></audio>
+      <h2 id="listTitle">Результаты</h2>
+      <ul id="list"></ul>
+    </main>
+    <script>
+      const statusEl = document.getElementById('status')
+      const listEl = document.getElementById('list')
+      const errEl = document.getElementById('error')
+      const player = document.getElementById('player')
+      const listTitle = document.getElementById('listTitle')
+
+      function showError(msg) {
+        errEl.hidden = !msg
+        errEl.textContent = msg || ''
+      }
+
+      function renderTracks(items, title) {
+        listTitle.textContent = title
+        listEl.innerHTML = ''
+        for (const item of items || []) {
+          const li = document.createElement('li')
+          const cover = document.createElement(item.coverUrl ? 'img' : 'div')
+          if (item.coverUrl) {
+            cover.src = item.coverUrl
+            cover.alt = ''
+          } else {
+            cover.className = 'ph'
+            cover.textContent = '♪'
+          }
+          const meta = document.createElement('div')
+          meta.innerHTML = '<div class="t"></div><div class="a"></div>'
+          meta.querySelector('.t').textContent = item.title || '—'
+          meta.querySelector('.a').textContent = `${item.artist || '—'} · ${item.externalId || ''}`
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.textContent = 'Play'
+          btn.addEventListener('click', () => {
+            if (!item.externalId) return
+            player.src = `/api/track/${encodeURIComponent(item.externalId)}/stream`
+            void player.play().catch((e) => showError(String(e)))
+          })
+          li.append(cover, meta, btn)
+          listEl.appendChild(li)
+        }
+      }
+
+      async function loadStatus() {
+        const res = await fetch('/api/status')
+        const data = await res.json()
+        statusEl.className = 'status ' + (data.hasToken ? 'ok' : 'bad')
+        statusEl.textContent = data.hasToken
+          ? `Токен: ${data.tokenPreview} · API v${data.apiVersion}`
+          : 'Нет VK_ACCESS_TOKEN в poc/vk-bot-01/.env — поиск/Play недоступны'
+      }
+
+      document.getElementById('searchForm').addEventListener('submit', async (e) => {
+        e.preventDefault()
+        showError('')
+        const q = document.getElementById('q').value.trim()
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`)
+        const data = await res.json()
+        if (!res.ok) {
+          showError(
+            data.error_code != null
+              ? `VK error ${data.error_code}: ${data.error_msg}`
+              : JSON.stringify(data, null, 2),
+          )
+          renderTracks([], 'Результаты')
+          return
+        }
+        renderTracks(data.items, `Результаты (${data.count ?? data.items.length})`)
+      })
+
+      document.getElementById('libBtn').addEventListener('click', async () => {
+        showError('')
+        const res = await fetch('/api/library')
+        const data = await res.json()
+        if (!res.ok) {
+          showError(JSON.stringify(data, null, 2))
+          return
+        }
+        if (data.favorites?.error_code) {
+          showError(
+            `favorites: ${data.favorites.error_code} ${data.favorites.error_msg}\n` +
+              (data.playlists?.error_code
+                ? `playlists: ${data.playlists.error_code} ${data.playlists.error_msg}`
+                : ''),
+          )
+        }
+        const fav = data.favorites?.items || []
+        renderTracks(fav, `Избранное/аудио (${data.favorites?.count ?? fav.length})`)
+      })
+
+      loadStatus().catch((e) => showError(String(e)))
+    </script>
+  </body>
+</html>
