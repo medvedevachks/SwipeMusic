@@ -1,0 +1,28 @@
+{
+  "task": "VK-MUSIC-02",
+  "startedAt": "2026-12-11T11:34:08.372Z",
+  "apiVersion": "5.199",
+  "query": "test",
+  "credentials": {
+    "hasToken": false,
+    "tokenPreview": null,
+    "clientId": null,
+    "clientAllowed": true,
+    "clientBlockReason": null
+  },
+  "steps": {},
+  "verdict": {
+    "search": "BLOCKED",
+    "metadata": "BLOCKED",
+    "browserPlayableUrl": "BLOCKED",
+    "overall": "BLOCKED_NO_CREDENTIALS",
+    "reason": "Нет VK_ACCESS_TOKEN. Нужен токен собственного приложения (VK ID Standalone), не Kate/VK Android и не пароль VK."
+  },
+  "nextUserActions": [
+    "Создайте Standalone-приложение в VK ID: https://id.vk.ru/about/business",
+    "Получите user access token только для своего client_id (Implicit/OAuth своего приложения).",
+    "Запишите в poc/vk-music-api/.env: VK_ACCESS_TOKEN=... и VK_CLIENT_ID=<ваш id>.",
+    "Не используйте client_id 2685278 / 2274003 и не передавайте логин/пароль VK в Swipe.",
+    "Снова: node probe.mjs"
+  ]
+}

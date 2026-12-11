@@ -1,0 +1,10 @@
+{
+  "task": "VK-MUSIC-02",
+  "note": "Пример структуры. Реальный прогон пишет artifacts/result.json (часто gitignored). Копию без секретов можно закоммитить как result.committed.json после ручного ревью.",
+  "verdict": {
+    "overall": "BLOCKED_NO_CREDENTIALS",
+    "search": "BLOCKED",
+    "metadata": "BLOCKED",
+    "browserPlayableUrl": "BLOCKED"
+  }
+}
