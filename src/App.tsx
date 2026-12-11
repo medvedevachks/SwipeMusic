@@ -22,6 +22,7 @@ import ArtistPage from './pages/ArtistPage'
 import Search from './pages/Search'
 import Sources from './pages/Sources'
 import Wave from './pages/Wave'
+import DevVkWidgetScenarioPage from './dev/vkWidgetScenario/DevVkWidgetScenarioPage.tsx'
 
 function App() {
   return (
@@ -34,6 +35,12 @@ function App() {
           <Route path="login" element={<Login />} />
           <Route path="register" element={<Register />} />
         </Route>
+        {import.meta.env.DEV ? (
+          <Route
+            path="dev/vk-widget-scenario"
+            element={<DevVkWidgetScenarioPage />}
+          />
+        ) : null}
         <Route element={<RequireAuth />}>
           <Route element={<MainLayout />}>
             <Route index element={<Home stage="sorting" />} />

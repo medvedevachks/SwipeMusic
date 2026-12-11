@@ -1,0 +1,8 @@
+{
+  "name": "swipe-vk-swipe-scenario-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "node serve.mjs"
+  }
+}

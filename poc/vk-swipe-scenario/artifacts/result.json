@@ -1,0 +1,33 @@
+{
+  "task": "VK-MUSIC-04",
+  "date": "2026-12-11",
+  "playlist": {
+    "ownerId": -147845620,
+    "playlistId": 5,
+    "hash": "c09c1c34cdf7190efb"
+  },
+  "tracks": [
+    "-2001632841_157632841",
+    "-2001846219_157846219",
+    "-2001796467_157796467",
+    "-2001820155_157820155",
+    "-2001856407_157856407"
+  ],
+  "checks": {
+    "iframeOnDevHostPage": "PASS",
+    "clickTargetsIframeOnHost": "PASS",
+    "pauseUiObservedInsideHostIframeAutomation": "INCONCLUSIVE",
+    "sameWidgetOriginPlayEvidence": "see VK-MUSIC-03 artifacts/03-widget-play-pause-ui.png",
+    "experimentalCards": "PASS",
+    "swipeOrSaveToCatalog": "PASS",
+    "openSavedShowsOfficialPlaylist": "PASS",
+    "autoplaySavedTrack": "NOT_SUPPORTED",
+    "manualReplayPossibleInWidgetUi": "PASS",
+    "mobileViewportUsable": "PASS",
+    "persistAfterReload": "PASS",
+    "productionUntouched": "PASS"
+  },
+  "overall": "PARTIAL_SCENARIO_OK",
+  "devRoute": "/dev/vk-widget-scenario",
+  "pocHost": "http://127.0.0.1:8794/"
+}
