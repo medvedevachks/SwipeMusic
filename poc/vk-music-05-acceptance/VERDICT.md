@@ -1,55 +1,56 @@
-# VK-MUSIC-05 — финальная приёмка официального виджета
+﻿# VK-MUSIC-05 вЂ” С„РёРЅР°Р»СЊРЅР°СЏ РїСЂРёС‘РјРєР° РѕС„РёС†РёР°Р»СЊРЅРѕРіРѕ РІРёРґР¶РµС‚Р°
 
 Date: 2026-12-11  
 Branch: `feature/vk-music-05-final-acceptance`  
-Page under test: `http://127.0.0.1:5173/dev/vk-widget-scenario` (только `import.meta.env.DEV`)
+Page under test: `http://127.0.0.1:5173/dev/vk-widget-scenario` (С‚РѕР»СЊРєРѕ `import.meta.env.DEV`)
 
 ## Overall
 
-**`PASS_PLAYBACK_ON_DEV_SWIPE`** — реальное воспроизведение **внутри iframe на DEV Swipe** подтверждено прогрессом времени в UI виджета и загрузкой `audio/mp4` с CDN VK.  
-**Навигация по DEV-приложению — `FAIL_IFRAME_UNMOUNTED`**: при уходе с маршрута iframe размонтируется, воспроизведение не сохраняется.  
-**Интеграция PoC-свайпов / `localStorage`-каталога в основную библиотеку — не делалась (`NOT_INTEGRATED`, как требовалось).**  
-**Production / adapters / `sys_swipes` — не трогались.**
+**`PASS_PLAYBACK_ON_DEV_SWIPE`** вЂ” СЂРµР°Р»СЊРЅРѕРµ РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёРµ **РІРЅСѓС‚СЂРё iframe РЅР° DEV Swipe** РїРѕРґС‚РІРµСЂР¶РґРµРЅРѕ РїСЂРѕРіСЂРµСЃСЃРѕРј РІСЂРµРјРµРЅРё РІ UI РІРёРґР¶РµС‚Р° Рё Р·Р°РіСЂСѓР·РєРѕР№ `audio/mp4` СЃ CDN VK.  
+**РќР°РІРёРіР°С†РёСЏ РїРѕ DEV-РїСЂРёР»РѕР¶РµРЅРёСЋ вЂ” `FAIL_IFRAME_UNMOUNTED`**: РїСЂРё СѓС…РѕРґРµ СЃ РјР°СЂС€СЂСѓС‚Р° iframe СЂР°Р·РјРѕРЅС‚РёСЂСѓРµС‚СЃСЏ, РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёРµ РЅРµ СЃРѕС…СЂР°РЅСЏРµС‚СЃСЏ.  
+**РРЅС‚РµРіСЂР°С†РёСЏ PoC-СЃРІР°Р№РїРѕРІ / `localStorage`-РєР°С‚Р°Р»РѕРіР° РІ РѕСЃРЅРѕРІРЅСѓСЋ Р±РёР±Р»РёРѕС‚РµРєСѓ вЂ” РЅРµ РґРµР»Р°Р»Р°СЃСЊ (`NOT_INTEGRATED`, РєР°Рє С‚СЂРµР±РѕРІР°Р»РѕСЃСЊ).**  
+**Production / adapters / `sys_swipes` вЂ” РЅРµ С‚СЂРѕРіР°Р»РёСЃСЊ.**
 
-Полный product PASS (единый AudioPlayer, replay-by-id, persist сессии) — **не заявлен**.
+РџРѕР»РЅС‹Р№ product PASS (РµРґРёРЅС‹Р№ AudioPlayer, replay-by-id, persist СЃРµСЃСЃРёРё) вЂ” **РЅРµ Р·Р°СЏРІР»РµРЅ**.
 
 | # | Check | Result |
 | --- | --- | --- |
-| 1 | Play внутри iframe на DEV Swipe (не отдельная страница VK) | **PASS** — iframe `widget_playlist.php`, `url=` referrer = `127.0.0.1:5173/dev/vk-widget-scenario` |
-| 2 | Прогресс времени + звуковой поток | **PASS** — UI `0:06` → `0:09` на активном треке; сеть `audio/mp4` с `*.vkuser.net` (чанки до ~1 MB); `mail_audiostart` / `al_audio.php` |
-| 3 | Сохранение воспроизведения при навигации по DEV-приложению | **FAIL_IFRAME_UNMOUNTED** — после перехода на `/` фрейма виджета нет |
-| 4 | PoC свайпы / localStorage не в основной library | **PASS (not integrated)** — только `src/dev/vkWidgetScenario/*` + DEV-route в `App.tsx` |
-| 5 | Autoplay конкретной сохранённой песни | **NOT_SUPPORTED** (без изменений к VK-MUSIC-03/04) |
+| 1 | Play РІРЅСѓС‚СЂРё iframe РЅР° DEV Swipe (РЅРµ РѕС‚РґРµР»СЊРЅР°СЏ СЃС‚СЂР°РЅРёС†Р° VK) | **PASS** вЂ” iframe `widget_playlist.php`, `url=` referrer = `127.0.0.1:5173/dev/vk-widget-scenario` |
+| 2 | РџСЂРѕРіСЂРµСЃСЃ РІСЂРµРјРµРЅРё + Р·РІСѓРєРѕРІРѕР№ РїРѕС‚РѕРє | **PASS** вЂ” UI `0:06` в†’ `0:09` РЅР° Р°РєС‚РёРІРЅРѕРј С‚СЂРµРєРµ; СЃРµС‚СЊ `audio/mp4` СЃ `*.vkuser.net` (С‡Р°РЅРєРё РґРѕ ~1вЂЇMB); `mail_audiostart` / `al_audio.php` |
+| 3 | РЎРѕС…СЂР°РЅРµРЅРёРµ РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёСЏ РїСЂРё РЅР°РІРёРіР°С†РёРё РїРѕ DEV-РїСЂРёР»РѕР¶РµРЅРёСЋ | **FAIL_IFRAME_UNMOUNTED** вЂ” РїРѕСЃР»Рµ РїРµСЂРµС…РѕРґР° РЅР° `/` С„СЂРµР№РјР° РІРёРґР¶РµС‚Р° РЅРµС‚ |
+| 4 | PoC СЃРІР°Р№РїС‹ / localStorage РЅРµ РІ РѕСЃРЅРѕРІРЅРѕР№ library | **PASS (not integrated)** вЂ” С‚РѕР»СЊРєРѕ `src/dev/vkWidgetScenario/*` + DEV-route РІ `App.tsx` |
+| 5 | Autoplay РєРѕРЅРєСЂРµС‚РЅРѕР№ СЃРѕС…СЂР°РЅС‘РЅРЅРѕР№ РїРµСЃРЅРё | **NOT_SUPPORTED** (Р±РµР· РёР·РјРµРЅРµРЅРёР№ Рє VK-MUSIC-03/04) |
 
 ## Evidence
 
 | File | What |
 | --- | --- |
-| `artifacts/01-dev-swipe-before-play.png` | Виджет на DEV до клика |
-| `artifacts/02-dev-swipe-after-click.png` | Pause + progress bar на треке внутри iframe на DEV |
-| `artifacts/03-dev-swipe-progress-window.png` | Продолжение playback UI на DEV |
-| `artifacts/04-after-header-play.png` | Elapsed **0:09**, Pause на «Все решено» |
-| `artifacts/05-after-navigate-home.png` | После `/` — iframe нет |
-| `artifacts/iframe-dom-probe.json` | Frame = `vk.com/widget_playlist.php` с DEV referrer |
-| `artifacts/result.json` | Сырые samples + network |
+| `artifacts/01-dev-swipe-before-play.png` | Р’РёРґР¶РµС‚ РЅР° DEV РґРѕ РєР»РёРєР° |
+| `artifacts/02-dev-swipe-after-click.png` | Pause + progress bar РЅР° С‚СЂРµРєРµ РІРЅСѓС‚СЂРё iframe РЅР° DEV |
+| `artifacts/03-dev-swipe-progress-window.png` | РџСЂРѕРґРѕР»Р¶РµРЅРёРµ playback UI РЅР° DEV |
+| `artifacts/04-after-header-play.png` | Elapsed **0:09**, Pause РЅР° В«Р’СЃРµ СЂРµС€РµРЅРѕВ» |
+| `artifacts/05-after-navigate-home.png` | РџРѕСЃР»Рµ `/` вЂ” iframe РЅРµС‚ |
+| `artifacts/iframe-dom-probe.md` | Frame = `vk.com/widget_playlist.php` СЃ DEV referrer |
+| `artifacts/result.json` | РЎС‹СЂС‹Рµ samples + network |
 
-### Ключевые факты из `result.json`
+### РљР»СЋС‡РµРІС‹Рµ С„Р°РєС‚С‹ РёР· `result.json`
 
-- Samples `t2_header` / `t3_header` (body text виджета на DEV): elapsed **`0:06` → `0:09`**.
-- Network на той же странице: `content-type: audio/mp4` с `ok1-17.vkuser.net` (размеры 1311 / 108335 / **1072046** байт).
-- `<audio>` в DOM iframe **не** обнаружен (плеер VK, вероятно, вне простого `<audio>` / через свой runtime) — критерий звука закрыт **медиапотоком + прогрессом UI**, не акустическим микрофоном хоста.
+- Samples `t2_header` / `t3_header` (body text РІРёРґР¶РµС‚Р° РЅР° DEV): elapsed **`0:06` в†’ `0:09`**.
+- Network РЅР° С‚РѕР№ Р¶Рµ СЃС‚СЂР°РЅРёС†Рµ: `content-type: audio/mp4` СЃ `ok1-17.vkuser.net` (СЂР°Р·РјРµСЂС‹ 1311 / 108335 / **1072046** Р±Р°Р№С‚).
+- `<audio>` РІ DOM iframe **РЅРµ** РѕР±РЅР°СЂСѓР¶РµРЅ (РїР»РµРµСЂ VK, РІРµСЂРѕСЏС‚РЅРѕ, РІРЅРµ РїСЂРѕСЃС‚РѕРіРѕ `<audio>` / С‡РµСЂРµР· СЃРІРѕР№ runtime) вЂ” РєСЂРёС‚РµСЂРёР№ Р·РІСѓРєР° Р·Р°РєСЂС‹С‚ **РјРµРґРёР°РїРѕС‚РѕРєРѕРј + РїСЂРѕРіСЂРµСЃСЃРѕРј UI**, РЅРµ Р°РєСѓСЃС‚РёС‡РµСЃРєРёРј РјРёРєСЂРѕС„РѕРЅРѕРј С…РѕСЃС‚Р°.
 
-## Limitations (финальные)
+## Limitations (С„РёРЅР°Р»СЊРЅС‹Рµ)
 
-1. Playback живёт **только** в официальном iframe VK, не в `AudioPlayer` / Session Engine Swipe.  
-2. Уход с DEV-маршрута **убивает** плеер (размонтирование React-дерева). Persist между экранами приложения **нет**.  
-3. Нет официального autoplay / seek по `externalId`.  
-4. Экспериментальные карточки и `localStorage` каталог — **DEV PoC**, не library / не production sync.  
-5. Preview плейлиста на сайте — первые ~5 треков (ограничение VK).  
-6. PoC дальше **не расширять** без нового решения.
+1. Playback Р¶РёРІС‘С‚ **С‚РѕР»СЊРєРѕ** РІ РѕС„РёС†РёР°Р»СЊРЅРѕРј iframe VK, РЅРµ РІ `AudioPlayer` / Session Engine Swipe.  
+2. РЈС…РѕРґ СЃ DEV-РјР°СЂС€СЂСѓС‚Р° **СѓР±РёРІР°РµС‚** РїР»РµРµСЂ (СЂР°Р·РјРѕРЅС‚РёСЂРѕРІР°РЅРёРµ React-РґРµСЂРµРІР°). Persist РјРµР¶РґСѓ СЌРєСЂР°РЅР°РјРё РїСЂРёР»РѕР¶РµРЅРёСЏ **РЅРµС‚**.  
+3. РќРµС‚ РѕС„РёС†РёР°Р»СЊРЅРѕРіРѕ autoplay / seek РїРѕ `externalId`.  
+4. Р­РєСЃРїРµСЂРёРјРµРЅС‚Р°Р»СЊРЅС‹Рµ РєР°СЂС‚РѕС‡РєРё Рё `localStorage` РєР°С‚Р°Р»РѕРі вЂ” **DEV PoC**, РЅРµ library / РЅРµ production sync.  
+5. Preview РїР»РµР№Р»РёСЃС‚Р° РЅР° СЃР°Р№С‚Рµ вЂ” РїРµСЂРІС‹Рµ ~5 С‚СЂРµРєРѕРІ (РѕРіСЂР°РЅРёС‡РµРЅРёРµ VK).  
+6. PoC РґР°Р»СЊС€Рµ **РЅРµ СЂР°СЃС€РёСЂСЏС‚СЊ** Р±РµР· РЅРѕРІРѕРіРѕ СЂРµС€РµРЅРёСЏ.
 
 ## Decision
 
-Официальный playlist widget **пригоден как встраиваемый плеер на DEV** с ручным Play.  
-Он **не** закрывает целевой путь Swipe (swipe → catalog → свой движок → offline).  
-Дальнейшая продуктовая интеграция — отдельное решение; текущий PoC заморожен.
+РћС„РёС†РёР°Р»СЊРЅС‹Р№ playlist widget **РїСЂРёРіРѕРґРµРЅ РєР°Рє РІСЃС‚СЂР°РёРІР°РµРјС‹Р№ РїР»РµРµСЂ РЅР° DEV** СЃ СЂСѓС‡РЅС‹Рј Play.  
+РћРЅ **РЅРµ** Р·Р°РєСЂС‹РІР°РµС‚ С†РµР»РµРІРѕР№ РїСѓС‚СЊ Swipe (swipe в†’ catalog в†’ СЃРІРѕР№ РґРІРёР¶РѕРє в†’ offline).  
+Р”Р°Р»СЊРЅРµР№С€Р°СЏ РїСЂРѕРґСѓРєС‚РѕРІР°СЏ РёРЅС‚РµРіСЂР°С†РёСЏ вЂ” РѕС‚РґРµР»СЊРЅРѕРµ СЂРµС€РµРЅРёРµ; С‚РµРєСѓС‰РёР№ PoC Р·Р°РјРѕСЂРѕР¶РµРЅ.
+
