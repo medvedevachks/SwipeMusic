@@ -1,0 +1,38 @@
+{
+  "status": 200,
+  "finalUrl": "https://zaycev.net/search?query_search=%D0%9A%D1%80%D1%8B%D0%BB%D1%8C%D1%8F&type=all",
+  "bytes": 216724,
+  "flags": {
+    "__NEXT_DATA__": true,
+    "application/ld+json": false,
+    "data-track": false,
+    "trackId": true,
+    "track_id": false,
+    "/track/": true,
+    "music/": false,
+    "og:image": true,
+    "share": true,
+    "embed": false,
+    "iframe": false
+  },
+  "hrefSamples": [
+    "/musicset/index.html"
+  ],
+  "nextDataKeys": [
+    "props",
+    "page",
+    "query",
+    "buildId",
+    "runtimeConfig",
+    "isFallback",
+    "customServer",
+    "gip",
+    "appGip"
+  ],
+  "trackCandidates": [],
+  "meta": {
+    "og:title": "ZAYCEV.NET: Найди и скачай бесплатно mp3 Крылья",
+    "og:image": "//img.zaycev.net//static/97782/zayac.png",
+    "og:description": "ТУТ ЗАЙЦЕВ.НЕТ! На ZAYCEV.NET можно найти музыку, треки, сборники и тексты Крылья! Слушай музыку бесплатно и без регистрации - качай музыку всего за 2 клика. Популярная русская музыка и не только!"
+  }
+}

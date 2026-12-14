@@ -12,6 +12,10 @@ import {
 import { isSearchFlowHarnessEnabled } from '../services/continuation/searchFlowHarnessFlag.ts'
 import { albumCatalogPath, artistCatalogPath } from '../navigation/catalogPaths'
 import { getPlaybackIntent } from '../services/playbackIntent'
+import {
+  isZaycevTrack,
+  openZaycevTrackInSite,
+} from '../sources/adapters/zaycev'
 import { useSearchStore } from '../store/searchStore'
 import { useSwipeDeckSessionStore } from '../store/swipeDeckSessionStore'
 import type { Track } from '../types/track'
@@ -51,6 +55,19 @@ export default function Search() {
    * NAV-SEARCH-01: экран «Свайпы» показывает карточки активной SEARCH session.
    */
   const playSearchResult = (tracks: Track[], selectedTrackId?: string, q?: string) => {
+    const selected =
+      tracks.find((item) => item.id === selectedTrackId) ?? tracks[0]
+    // Zaycev: нет in-app stream — только официальная страница сайта.
+    if (selected && isZaycevTrack(selected)) {
+      const opened = openZaycevTrackInSite(selected.externalId)
+      if (!opened.ok && opened.reason === 'POPUP_BLOCKED') {
+        window.location.assign(
+          `https://zaycev.net/pages/${selected.externalId}.shtml`,
+        )
+      }
+      return
+    }
+
     const playbackTracks = selectSearchPlaybackTracks({
       tracks,
       allowDemo: isSearchFlowHarnessEnabled(),

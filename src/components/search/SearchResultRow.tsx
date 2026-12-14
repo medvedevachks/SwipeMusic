@@ -24,7 +24,10 @@ export function SearchResultRow({
     const index = getPlaybackAvailabilitySourceIndex(state.byCanonicalId)
     return resolveSearchTrackPlayabilityFromIndex(track, index)
   })
-  const playabilityLabel = searchPlayabilityLabel(playability)
+  const playabilityLabel =
+    track.sourceId === 'zaycev'
+      ? 'На сайте Zaycev'
+      : searchPlayabilityLabel(playability)
   const sourceLabel = getSourceDisplayName(track.sourceId)
   const album = track.album?.trim() || null
   const canOpenArtist = Boolean(onOpenArtist && track.artistExternalId)
@@ -46,7 +49,11 @@ export function SearchResultRow({
               }
         }
         onClick={onPlay}
-        aria-label={`Воспроизвести ${track.title} — ${track.artist}`}
+        aria-label={
+          track.sourceId === 'zaycev'
+            ? `Открыть на Zaycev.net: ${track.title} — ${track.artist}`
+            : `Воспроизвести ${track.title} — ${track.artist}`
+        }
         data-testid="search-result-play"
       />
 
