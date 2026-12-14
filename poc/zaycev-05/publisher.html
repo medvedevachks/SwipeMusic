@@ -21,6 +21,7 @@
     <h1>Publisher (Playwright Chrome)</h1>
     <p>Own tone via HTML5 Audio → Web Audio capture → WebRTC Opus</p>
     <audio id="audio" controls loop crossorigin="anonymous"></audio>
+    <div>audio: <span id="audioState">idle</span></div>
     <div id="status">boot</div>
     <pre id="log"></pre>
     <script type="module">
@@ -57,6 +58,10 @@
       }
 
       function reportAudio(state) {
+        const el = document.getElementById('audioState')
+        if (el) {
+          el.textContent = state
+        }
         send({ type: 'audio-state', audio: state })
       }
 

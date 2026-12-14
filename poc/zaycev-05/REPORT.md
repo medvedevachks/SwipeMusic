@@ -2,7 +2,8 @@
 
 **Дата:** 2026-12-14  
 **Ветка:** `feature/zaycev-05-audio-bridge`  
-**Вердикт:** **PARTIAL** (PC/smoke PASS, телефон — `MANUAL_REQUIRED`)
+**Вердикт:** **PARTIAL** (PC/smoke PASS, телефон — `MANUAL_REQUIRED`)  
+**05A follow-up:** см. `REPORT-05A.md` — publisher Chromium fix + LAN HTTPS для iPhone; стенд **PASS**, звук на телефоне всё ещё `MANUAL_REQUIRED`.
 
 ## Цель
 

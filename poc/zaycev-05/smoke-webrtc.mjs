@@ -4,7 +4,7 @@
  */
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { dirname, join, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
@@ -14,6 +14,11 @@ const root = dirname(fileURLToPath(import.meta.url))
 const repo = join(root, '..', '..')
 const tonePath = join(root, 'fixtures', 'tone.wav')
 const token = 'dev-audio-bridge-local'
+
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
+  const base = process.env.LOCALAPPDATA || join(homedir(), '.cache')
+  process.env.PLAYWRIGHT_BROWSERS_PATH = join(base, 'ms-playwright')
+}
 
 if (!existsSync(tonePath)) {
   console.error('run: node poc/zaycev-05/generate-tone.mjs')
@@ -112,7 +117,12 @@ try {
   const cookieName = cookiePair.slice(0, eq)
   const cookieValue = cookiePair.slice(eq + 1)
 
+  const executablePath = chromium.executablePath()
+  if (!existsSync(executablePath)) {
+    throw new Error(`Playwright Chromium missing: ${executablePath}`)
+  }
   const browser = await chromium.launch({
+    executablePath,
     headless: true,
     args: ['--autoplay-policy=no-user-gesture-required'],
   })
@@ -148,7 +158,10 @@ try {
 
   await view.evaluate(() => window.__control('play'))
   await pub.waitForFunction(
-    () => document.getElementById('status')?.textContent?.includes('playing'),
+    () => {
+      const audio = document.getElementById('audio')
+      return Boolean(audio && !audio.paused)
+    },
     null,
     { timeout: 15000 },
   )
@@ -178,21 +191,30 @@ try {
 
   await view.evaluate(() => window.__control('pause'))
   await pub.waitForFunction(
-    () => document.getElementById('status')?.textContent?.includes('paused'),
+    () => {
+      const audio = document.getElementById('audio')
+      return Boolean(audio && audio.paused && audio.currentTime > 0)
+    },
     null,
     { timeout: 10000 },
   )
 
   await view.evaluate(() => window.__control('play'))
   await pub.waitForFunction(
-    () => document.getElementById('status')?.textContent?.includes('playing'),
+    () => {
+      const audio = document.getElementById('audio')
+      return Boolean(audio && !audio.paused)
+    },
     null,
     { timeout: 10000 },
   )
 
   await view.evaluate(() => window.__control('stop'))
   await pub.waitForFunction(
-    () => document.getElementById('status')?.textContent?.includes('stopped'),
+    () => {
+      const audio = document.getElementById('audio')
+      return Boolean(audio && audio.paused && audio.currentTime === 0)
+    },
     null,
     { timeout: 10000 },
   )

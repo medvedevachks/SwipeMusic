@@ -13,6 +13,7 @@
     "dev:auth": "node --experimental-strip-types server/index.ts",
     "start:server": "node --experimental-strip-types server/index.ts",
     "dev:audio-bridge:tone": "node poc/zaycev-05/generate-tone.mjs",
+    "dev:audio-bridge:install-browsers": "node poc/zaycev-05/install-browsers.mjs",
     "dev:audio-bridge:publisher": "node poc/zaycev-05/publisherHost.mjs",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
