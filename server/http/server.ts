@@ -20,6 +20,7 @@ import { handleRuntimeConfig, RUNTIME_CONFIG_PATH } from './runtimeConfig.ts'
 import { handleHealth, handleYandexFetchProxy, handleYandexOauthProxy } from './yandexEdge.ts'
 import type { HostResolver } from './yandexFetchPolicy.ts'
 import type { YandexUpstream } from '../providers/yandexSession.ts'
+import { handleZaycevDevHtmlFetch } from './zaycevDevFetch.ts'
 
 export type AuthServerOptions = YandexRouteContext & {
   mail: MailSender
@@ -62,6 +63,10 @@ export function createAuthServer(options: AuthServerOptions): Server {
       ? Promise.resolve(handleRuntimeConfig(req, res))
       : pathname === '/api/health'
       ? Promise.resolve(handleHealth(req, res))
+      : pathname === '/api/dev/zaycev-html'
+        ? handleZaycevDevHtmlFetch(req, res, {
+            nodeEnv: options.config.nodeEnv,
+          })
       : pathname.startsWith('/api/yandex-oauth')
         ? handleYandexOauthProxy(req, res, options)
         : pathname === '/api/yandex-fetch'

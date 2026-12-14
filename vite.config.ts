@@ -102,7 +102,8 @@ export default defineConfig(({ mode }) => ({
               url.pathname.startsWith('/api/me/') ||
               url.pathname.startsWith('/api/yandex-music') ||
               url.pathname.startsWith('/api/yandex-oauth') ||
-              url.pathname === '/api/yandex-fetch',
+              url.pathname === '/api/yandex-fetch' ||
+              url.pathname === '/api/dev/zaycev-html',
             handler: 'NetworkOnly',
           },
         ],
@@ -142,6 +143,10 @@ export default defineConfig(({ mode }) => ({
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },
+      '/api/dev/zaycev-html': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
     },
   },
   preview: {
@@ -169,6 +174,10 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
       },
       '/api/yandex-fetch': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+      },
+      '/api/dev/zaycev-html': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },

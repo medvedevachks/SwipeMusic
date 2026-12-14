@@ -190,12 +190,17 @@ export const builtinProviderPlugins: ProviderPlugin[] = [
     id: 'zaycev',
     name: 'Zaycev.net',
     defaultPriority: 40,
-    supportLevel: 'community',
+    // DEV: поиск/метаданные; playback только внешняя страница (embed не подтверждён).
+    defaultEnabled: import.meta.env.DEV === true,
+    supportLevel: 'experimental',
+    supportDescription:
+      'DEV: поиск и карточки с сайта; слушать — на zaycev.net (без stream в AudioPlayer).',
     capabilities: caps({
       search: true,
-      library: true,
-      streaming: true,
-      download: true,
+      library: false,
+      streaming: false,
+      download: false,
+      artwork: true,
     }),
     factory: createZaycevAdapter,
   }),

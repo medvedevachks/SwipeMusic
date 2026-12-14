@@ -1,0 +1,11 @@
+{
+  "topKeys": [
+    "query_search"
+  ],
+  "page": "/search",
+  "query": {
+    "query_search": "Крылья",
+    "type": "all"
+  },
+  "sampleHitPaths": []
+}
