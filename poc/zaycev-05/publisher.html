@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>ZAYCEV-05 Audio Bridge Publisher</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 1.5rem;
+        background: #111;
+        color: #eee;
+      }
+      #log {
+        white-space: pre-wrap;
+        font-size: 12px;
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Publisher (Playwright Chrome)</h1>
+    <p>Own tone via HTML5 Audio → Web Audio capture → WebRTC Opus</p>
+    <audio id="audio" controls loop crossorigin="anonymous"></audio>
+    <div id="status">boot</div>
+    <pre id="log"></pre>
+    <script type="module">
+      const params = new URLSearchParams(location.search)
+      const signalUrl = params.get('signal') || 'ws://127.0.0.1:8787/api/dev/audio-bridge/ws'
+      const token = params.get('token') || 'dev-audio-bridge-local'
+      const audioSrc = params.get('audio') || './fixtures/tone.wav'
+
+      const audio = document.getElementById('audio')
+      const statusEl = document.getElementById('status')
+      const logEl = document.getElementById('log')
+
+      function log(line) {
+        const text = `[${new Date().toISOString()}] ${line}`
+        console.log(text)
+        logEl.textContent = `${text}\n${logEl.textContent}`.slice(0, 8000)
+        statusEl.textContent = line
+      }
+
+      audio.src = audioSrc
+      audio.loop = true
+
+      let ws = null
+      let pc = null
+      let audioCtx = null
+      let destination = null
+      let elementSource = null
+      let captureStream = null
+
+      function send(payload) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(payload))
+        }
+      }
+
+      function reportAudio(state) {
+        send({ type: 'audio-state', audio: state })
+      }
+
+      async function ensureCapture() {
+        if (captureStream) {
+          return captureStream
+        }
+        audioCtx = new AudioContext()
+        destination = audioCtx.createMediaStreamDestination()
+        elementSource = audioCtx.createMediaElementSource(audio)
+        elementSource.connect(destination)
+        elementSource.connect(audioCtx.destination)
+        captureStream = destination.stream
+        log(`capture ready tracks=${captureStream.getAudioTracks().length}`)
+        return captureStream
+      }
+
+      async function preferOpus(transceiver) {
+        if (!RTCRtpSender.getCapabilities) {
+          return
+        }
+        const caps = RTCRtpSender.getCapabilities('audio')
+        if (!caps?.codecs?.length) {
+          return
+        }
+        const opus = caps.codecs.filter((c) => /opus/i.test(c.mimeType))
+        const rest = caps.codecs.filter((c) => !/opus/i.test(c.mimeType))
+        if (opus.length && transceiver.setCodecPreferences) {
+          transceiver.setCodecPreferences([...opus, ...rest])
+          log(`codec prefer Opus (${opus.map((c) => c.mimeType).join(',')})`)
+        }
+      }
+
+      async function startPeer() {
+        if (pc) {
+          try {
+            pc.close()
+          } catch {
+            /* ignore */
+          }
+          pc = null
+        }
+
+        const stream = await ensureCapture()
+        pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        })
+
+        for (const track of stream.getAudioTracks()) {
+          const sender = pc.addTrack(track, stream)
+          const transceiver = pc.getTransceivers().find((t) => t.sender === sender)
+          if (transceiver) {
+            await preferOpus(transceiver)
+          }
+        }
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            send({ type: 'ice', candidate: ev.candidate.toJSON() })
+          }
+        }
+
+        pc.onconnectionstatechange = () => {
+          log(`pc=${pc.connectionState}`)
+        }
+
+        const offer = await pc.createOffer({ offerToReceiveAudio: false })
+        await pc.setLocalDescription(offer)
+        send({ type: 'offer', sdp: pc.localDescription })
+        log('offer sent')
+      }
+
+      async function handleControl(action) {
+        try {
+          if (action !== 'stop') {
+            await ensureCapture()
+            if (audioCtx.state === 'suspended') {
+              await audioCtx.resume()
+            }
+          }
+          if (action === 'play') {
+            await audio.play()
+            reportAudio('playing')
+            log('playing')
+            return
+          }
+          if (action === 'pause') {
+            audio.pause()
+            reportAudio('paused')
+            log('paused')
+            return
+          }
+          if (action === 'stop') {
+            audio.pause()
+            audio.currentTime = 0
+            reportAudio('stopped')
+            // End WebRTC only; keep Web Audio graph so Play/reconnect can reuse MediaElementSource.
+            if (pc) {
+              pc.close()
+              pc = null
+            }
+            log('stopped')
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          send({ type: 'publisher-error', message })
+          log(`control error: ${message}`)
+        }
+      }
+
+      const proto = `bearer.${token}`
+      ws = new WebSocket(signalUrl, [proto])
+
+      ws.onopen = () => {
+        log('ws open')
+        send({ type: 'hello', role: 'publisher' })
+      }
+
+      ws.onmessage = async (ev) => {
+        let msg
+        try {
+          msg = JSON.parse(String(ev.data))
+        } catch {
+          return
+        }
+        if (msg.type === 'registered') {
+          log('registered as publisher')
+          return
+        }
+        if (msg.type === 'viewer-ready') {
+          log('viewer-ready → renegotiate')
+          await startPeer()
+          return
+        }
+        if (msg.type === 'answer' && pc) {
+          await pc.setRemoteDescription(msg.sdp)
+          log('answer applied')
+          return
+        }
+        if (msg.type === 'ice' && pc && msg.candidate) {
+          try {
+            await pc.addIceCandidate(msg.candidate)
+          } catch (error) {
+            log(`ice err ${error}`)
+          }
+          return
+        }
+        if (msg.type === 'control') {
+          await handleControl(msg.action)
+        }
+      }
+
+      ws.onclose = () => log('ws closed')
+      ws.onerror = () => log('ws error')
+
+      window.__audioBridge = {
+        play: () => handleControl('play'),
+        pause: () => handleControl('pause'),
+        stop: () => handleControl('stop'),
+        startPeer,
+      }
+      log('publisher boot')
+    </script>
+  </body>
+</html>

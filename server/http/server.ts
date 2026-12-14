@@ -7,6 +7,11 @@ import {
   type RegisterRateLimiter,
 } from '../auth/rateLimit.ts'
 import { createPasswordWorkLimiter, type PasswordWorkLimiter } from '../auth/passwordWork.ts'
+import {
+  attachAudioBridge,
+  handleAudioBridgeHttp,
+  type AudioBridgeState,
+} from '../dev/audioBridge.ts'
 import type { MailSender } from '../mail/MailSender.ts'
 import { handleAuthRequest } from './authRoutes.ts'
 import { handleLibraryRequest } from './libraryRoutes.ts'
@@ -32,13 +37,21 @@ export type AuthServerOptions = YandexRouteContext & {
   resolveMetadataHost?: HostResolver
 }
 
-export function createAuthServer(options: AuthServerOptions): Server {
+export type AuthServerWithBridge = Server & {
+  audioBridgeState?: () => AudioBridgeState
+}
+
+export function createAuthServer(options: AuthServerOptions): AuthServerWithBridge {
   const loginLimiter = options.loginLimiter ?? createLoginRateLimiter()
   const registerLimiter = options.registerLimiter ?? createRegisterRateLimiter()
   const passwordWork = options.passwordWork ?? createPasswordWorkLimiter(4)
   const authOptions = { ...options, loginLimiter, registerLimiter, passwordWork }
 
-  return createServer((req, res) => {
+  const attached = {
+    hub: null as ReturnType<typeof attachAudioBridge>['hub'] | null,
+  }
+
+  const server = createServer((req, res) => {
     const originDecision = evaluateOrigin({
       method: req.method ?? 'GET',
       origin: req.headers.origin,
@@ -58,21 +71,37 @@ export function createAuthServer(options: AuthServerOptions): Server {
 
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const { pathname } = url
-    const handler = pathname === RUNTIME_CONFIG_PATH
-      ? Promise.resolve(handleRuntimeConfig(req, res))
-      : pathname === '/api/health'
-      ? Promise.resolve(handleHealth(req, res))
-      : pathname.startsWith('/api/yandex-oauth')
-        ? handleYandexOauthProxy(req, res, options)
-        : pathname === '/api/yandex-fetch'
-          ? handleYandexFetchProxy(req, res, options)
-          : pathname.startsWith('/api/yandex-music')
-            ? handleYandexMusicProxy(req, res, options)
-            : pathname.startsWith('/api/me/providers/')
-              ? handleYandexProviderRequest(req, res, options)
-              : pathname.startsWith('/api/me')
-                ? handleLibraryRequest(req, res, options)
-                : handleAuthRequest(req, res, authOptions)
+
+    const handler = pathname.startsWith('/api/dev/audio-bridge')
+      ? Promise.resolve(
+          attached.hub
+            ? handleAudioBridgeHttp(req, res, options, attached.hub)
+            : (() => {
+                const payload = JSON.stringify({ error: 'NOT_FOUND' })
+                res.writeHead(404, {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                  'Content-Length': Buffer.byteLength(payload),
+                })
+                res.end(payload)
+                return true
+              })(),
+        )
+      : pathname === RUNTIME_CONFIG_PATH
+        ? Promise.resolve(handleRuntimeConfig(req, res))
+        : pathname === '/api/health'
+          ? Promise.resolve(handleHealth(req, res))
+          : pathname.startsWith('/api/yandex-oauth')
+            ? handleYandexOauthProxy(req, res, options)
+            : pathname === '/api/yandex-fetch'
+              ? handleYandexFetchProxy(req, res, options)
+              : pathname.startsWith('/api/yandex-music')
+                ? handleYandexMusicProxy(req, res, options)
+                : pathname.startsWith('/api/me/providers/')
+                  ? handleYandexProviderRequest(req, res, options)
+                  : pathname.startsWith('/api/me')
+                    ? handleLibraryRequest(req, res, options)
+                    : handleAuthRequest(req, res, authOptions)
 
     void handler.catch((error: unknown) => {
       if (res.headersSent) {
@@ -88,10 +117,16 @@ export function createAuthServer(options: AuthServerOptions): Server {
       })
       res.end(payload)
     })
-  })
+  }) as AuthServerWithBridge
+
+  const bridge = attachAudioBridge(server, options)
+  attached.hub = bridge.hub
+  server.audioBridgeState = () => ({ ...bridge.hub.state })
+
+  return server
 }
 
-export function listenAuthServer(options: AuthServerOptions): Promise<Server> {
+export function listenAuthServer(options: AuthServerOptions): Promise<AuthServerWithBridge> {
   const server = createAuthServer(options)
   return new Promise((resolve, reject) => {
     server.once('error', reject)

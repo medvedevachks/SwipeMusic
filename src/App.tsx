@@ -22,6 +22,7 @@ import ArtistPage from './pages/ArtistPage'
 import Search from './pages/Search'
 import Sources from './pages/Sources'
 import Wave from './pages/Wave'
+import DevAudioBridge from './pages/DevAudioBridge'
 
 function App() {
   return (
@@ -35,6 +36,9 @@ function App() {
           <Route path="register" element={<Register />} />
         </Route>
         <Route element={<RequireAuth />}>
+          {import.meta.env.DEV && (
+            <Route path="dev/audio-bridge" element={<DevAudioBridge />} />
+          )}
           <Route element={<MainLayout />}>
             <Route index element={<Home stage="sorting" />} />
             <Route path="wave" element={<Wave />} />

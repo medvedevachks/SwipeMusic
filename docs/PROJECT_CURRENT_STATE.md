@@ -307,6 +307,7 @@ Last.fm и MusicBrainz для рекомендаций **не** подключа
 | RADIO-08 | Качество рекомендаций (повторы / нерелевантность) | **План** |
 | Блок 3 (библиотека) | Лайки, сохранение, сортировка, скрытие, организация каталогов | **NEXT**, UX не специфицирован |
 | Блоки 4–5 | Поиск/альбомы; аккаунт/синхронизация | **PLANNED** |
+| ZAYCEV-05 Audio Bridge | DEV PoC: Playwright Chrome → Web Audio → WebRTC Opus → `/dev/audio-bridge` | **PARTIAL** — PC smoke PASS; телефон `MANUAL_REQUIRED`; см. `poc/zaycev-05/REPORT.md` |
 
 Исторические задачи из старых снимков (PLAYBACK-DEV-09 повтор, UX-10 device, LIBRARY-UX deploy и т.д.) не поднимать как «текущий блок 1/2» — сверять с roadmap §0 и актуальной задачей пользователя.
 
