@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import {
   mapZaycevSearchHitsToTracks,
+  parseZaycevSearchArtists,
   parseZaycevSearchHits,
 } from './parseSearchHtml.ts'
 import { buildZaycevTrackUrl } from './urls.ts'
@@ -38,6 +39,15 @@ test('parseZaycevSearchHits extracts stable ids and metadata', () => {
     buildZaycevTrackUrl(tracks[0]!.externalId),
     'https://zaycev.net/pages/247742/24774258.shtml',
   )
+})
+
+test('parseZaycevSearchArtists keeps distinct artists from the same results', () => {
+  const artists = parseZaycevSearchArtists(fixture)
+  assert.deepEqual(
+    artists.map((artist) => artist.name),
+    ['Rozhden', 'Волк'],
+  )
+  assert.equal(artists[0]?.externalId, '490439')
 })
 
 test('openZaycevTrackInSite opens official page without inventing embed', () => {

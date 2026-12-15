@@ -17,6 +17,14 @@ export function buildZaycevTrackPath(externalId: string): string | null {
   return `/pages/${match[1]}/${match[2]}.shtml`
 }
 
+export function buildZaycevArtistUrl(externalId: string): string | null {
+  const id = externalId.trim()
+  if (!/^\d+$/.test(id)) {
+    return null
+  }
+  return `${ZAYCEV_ORIGIN}/artist/${id}.shtml`
+}
+
 export function buildZaycevTrackUrl(externalId: string): string | null {
   const path = buildZaycevTrackPath(externalId)
   return path ? `${ZAYCEV_ORIGIN}${path}` : null

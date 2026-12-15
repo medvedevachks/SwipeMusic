@@ -13,7 +13,12 @@ async function createDefaultPorts(): Promise<CatalogSourcePort[]> {
       import('./yandexCatalogPort.ts'),
       import('./spotifyCatalogPort.ts'),
     ])
-  return [createYandexCatalogPort(), createSpotifyCatalogPort()]
+  const ports = [createYandexCatalogPort(), createSpotifyCatalogPort()]
+  if (import.meta.env.DEV) {
+    const { createZaycevCatalogPort } = await import('./zaycevCatalogPort.ts')
+    ports.push(createZaycevCatalogPort())
+  }
+  return ports
 }
 
 /**

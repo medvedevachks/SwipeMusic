@@ -68,6 +68,34 @@ export function parseZaycevSearchHits(html: string): ParsedZaycevSearchHit[] {
   return hits
 }
 
+export type ParsedZaycevArtist = {
+  externalId: string
+  name: string
+  pagePath: string
+}
+
+/** Исполнители из той же SSR-выдачи, без выдуманных карточек. */
+export function parseZaycevSearchArtists(html: string): ParsedZaycevArtist[] {
+  const artists: ParsedZaycevArtist[] = []
+  const seen = new Set<string>()
+  const artistRe =
+    /href="(\/artist\/(\d+)\.shtml)"[^>]*data-qa="artist-link"[^>]*>\s*(?:<span>)?([^<]+)/gi
+  for (const match of html.matchAll(artistRe)) {
+    const externalId = match[2]!
+    const name = decodeHtml(match[3] ?? '').trim()
+    if (!externalId || !name || seen.has(externalId)) {
+      continue
+    }
+    seen.add(externalId)
+    artists.push({
+      externalId,
+      name,
+      pagePath: match[1]!,
+    })
+  }
+  return artists
+}
+
 export function mapZaycevSearchHitsToTracks(
   hits: readonly ParsedZaycevSearchHit[],
 ): Track[] {

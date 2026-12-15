@@ -1,0 +1,228 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRemoteCandidateQueue } from '../../services/devAudioBridge/audioPath.ts'
+import { noteZaycevPhoneAudio, useZaycevSession } from '../../services/zaycevPlayback/zaycevSession'
+
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
+
+function onLanPhone(): boolean {
+  if (import.meta.env.DEV !== true || typeof window === 'undefined') {
+    return false
+  }
+  const host = window.location.hostname
+  return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1'
+}
+
+function wsUrl(): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${window.location.host}/api/dev/audio-bridge/ws`
+}
+
+/**
+ * Слушатель для iPhone в обычном Swipe. На ПК звук остаётся у вкладки Chrome,
+ * чтобы не занимать единственного viewer и не дублировать трек.
+ * Захват вкладки по-прежнему только вручную.
+ */
+export default function ZaycevLanListener() {
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const peerRef = useRef<RTCPeerConnection | null>(null)
+  const [needsGesture, setNeedsGesture] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!onLanPhone()) {
+      return
+    }
+    let stopped = false
+    let socket: WebSocket | null = null
+    let peer: RTCPeerConnection | null = null
+    const pending = createRemoteCandidateQueue<RTCIceCandidateInit | null>()
+    let chain = Promise.resolve()
+
+    const close = () => {
+      const currentSocket = socket
+      socket = null
+      peer?.close()
+      peer = null
+      peerRef.current = null
+      if (currentSocket) {
+        currentSocket.onclose = null
+        currentSocket.close()
+      }
+      if (audioRef.current) {
+        audioRef.current.srcObject = null
+      }
+    }
+
+    const connect = async () => {
+      if (stopped || socket) {
+        return
+      }
+      let iceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
+      let policy: RTCIceTransportPolicy = 'all'
+      try {
+        const ice = await fetch('/api/dev/audio-bridge/ice', { credentials: 'include' })
+        if (ice.ok) {
+          const body = (await ice.json()) as { policy?: string; iceServers?: RTCIceServer[] }
+          if (Array.isArray(body.iceServers) && body.iceServers.length > 0) {
+            iceServers = body.iceServers
+          }
+          if (body.policy === 'relay') {
+            policy = 'relay'
+          }
+        }
+      } catch {
+        setNote('TURN ещё не ответил.')
+      }
+      if (stopped || policy !== 'relay') {
+        if (policy !== 'relay') {
+          setNote('Локальный TURN не подтверждён. Звук на телефон не включается.')
+        }
+        return
+      }
+      socket = new WebSocket(wsUrl())
+      socket.onopen = () => {
+        socket?.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
+      }
+      socket.onmessage = (event) => {
+        chain = chain.then(async () => {
+          let message: Record<string, unknown>
+          try {
+            message = JSON.parse(String(event.data)) as Record<string, unknown>
+          } catch {
+            return
+          }
+          if (message.type === 'error') {
+            setNote(String(message.error ?? 'WebRTC не подключился'))
+            return
+          }
+          if (message.type === 'ice') {
+            if (message.candidate == null) {
+              return
+            }
+            const candidate = message.candidate as RTCIceCandidateInit
+            if (pending.accept(candidate) === 'queued' || !peer) {
+              return
+            }
+            await peer.addIceCandidate(candidate).catch(() => undefined)
+            return
+          }
+          if (message.type !== 'offer' || !message.sdp) {
+            return
+          }
+          peer = new RTCPeerConnection({ iceServers, iceTransportPolicy: policy })
+          peerRef.current = peer
+          peer.onicecandidate = (candidateEvent) => {
+            if (!candidateEvent.candidate || socket?.readyState !== WebSocket.OPEN) {
+              return
+            }
+            socket.send(JSON.stringify({ type: 'ice', candidate: candidateEvent.candidate.toJSON() }))
+          }
+          peer.ontrack = (trackEvent) => {
+            const element = audioRef.current
+            if (!element) {
+              return
+            }
+            element.srcObject = trackEvent.streams[0] ?? new MediaStream([trackEvent.track])
+            void element.play().then(() => setNeedsGesture(false)).catch(() => setNeedsGesture(true))
+          }
+          await peer.setRemoteDescription(message.sdp as RTCSessionDescriptionInit)
+          for (const candidate of pending.flush()) {
+            if (candidate) {
+              await peer.addIceCandidate(candidate).catch(() => undefined)
+            }
+          }
+          const answer = await peer.createAnswer()
+          await peer.setLocalDescription(answer)
+          socket?.send(JSON.stringify({ type: 'answer', sdp: peer.localDescription }))
+        })
+      }
+      socket.onclose = () => {
+        close()
+      }
+    }
+
+    const quiet = new Set([
+      'idle',
+      'failed',
+      'needs-chrome',
+      'needs-turn',
+      'needs-login',
+      'needs-capture',
+    ])
+    const timer = window.setInterval(() => {
+      const phase = useZaycevSession.getState().phase
+      if (quiet.has(phase)) {
+        close()
+        if (audioRef.current) {
+          audioRef.current.srcObject = null
+        }
+        return
+      }
+      const currentPeer = peerRef.current
+      if (currentPeer) {
+        void currentPeer.getStats().then((stats) => {
+          let packets = 0
+          stats.forEach((report) => {
+            const row = report as { type?: string; kind?: string; packetsReceived?: number }
+            if (row.type === 'inbound-rtp' && row.kind === 'audio') {
+              packets = Math.max(packets, row.packetsReceived ?? 0)
+            }
+          })
+          if (packets > 0) {
+            noteZaycevPhoneAudio(packets)
+          }
+        }).catch(() => undefined)
+      }
+      if (phase !== 'starting' && phase !== 'playing' && phase !== 'paused') {
+        return
+      }
+      void fetch('/api/dev/audio-bridge/status', { credentials: 'include' })
+        .then(async (response) => {
+          if (!response.ok) {
+            return
+          }
+          const body = (await response.json()) as { publisherConnected?: boolean; audio?: string }
+          if (body.publisherConnected && body.audio === 'playing') {
+            await connect()
+          }
+        })
+        .catch(() => undefined)
+    }, 1000)
+
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+      close()
+    }
+  }, [])
+
+  if (!onLanPhone()) {
+    return null
+  }
+
+  return (
+    <div className="px-3 pb-1 text-xs text-[var(--color-muted)]" data-testid="zaycev-lan-listener">
+      <audio ref={audioRef} autoPlay playsInline />
+      {note ? <p>{note}</p> : null}
+      {needsGesture ? (
+        <button
+          type="button"
+          className="min-h-11 rounded-md border border-[var(--color-border)] px-3 py-1"
+          onClick={() => {
+            const element = audioRef.current
+            if (!element) {
+              return
+            }
+            if (!element.srcObject) {
+              element.src = SILENT_WAV
+            }
+            void element.play().then(() => setNeedsGesture(false)).catch(() => setNeedsGesture(true))
+          }}
+        >
+          Включить звук
+        </button>
+      ) : null}
+    </div>
+  )
+}

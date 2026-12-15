@@ -159,6 +159,8 @@ async function dispatch(bot, body, captureUrl) {
       return bot.playHit(body.hit)
     case 'pause':
       return bot.pause()
+    case 'resume':
+      return bot.resumeCurrent()
     case 'next':
       return bot.next()
     case 'previous':

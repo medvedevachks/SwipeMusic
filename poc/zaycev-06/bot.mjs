@@ -196,6 +196,8 @@ export class ZaycevBrowser {
         heading: document.querySelector('h1')?.innerText?.replace(/\s+/g, ' ').trim() || null,
         listenLabel: text(listen),
         playerInfo: text(info),
+        playerTitle: info?.querySelector('a[data-qa="track-link"], [data-qa="track-name"]')?.textContent?.replace(/\s+/g, ' ').trim() || null,
+        playerArtist: info?.querySelector('a[data-qa="artist-link"], [data-qa="artist-name"]')?.textContent?.replace(/\s+/g, ' ').trim() || null,
         playing: Boolean(document.querySelector('[data-qa="player-pause"]')) || /пауз/i.test(text(listen)),
         hasNext: Boolean(document.querySelector('[data-qa="player-next"]')),
         hasPrevious: Boolean(document.querySelector('[data-qa="player-previous"]')),
@@ -490,6 +492,22 @@ export class ZaycevBrowser {
     }
     await capture.bringToFront()
     return { ok: true, href: capture.url() }
+  }
+
+  async resumeCurrent() {
+    const before = await this.readState()
+    if (before.playing) {
+      return { ok: true, before, after: before }
+    }
+    const page = await this.ensure()
+    const play = page.locator('[data-qa="player-play"], [data-qa="listen-track-button"]:visible').first()
+    if ((await play.count()) === 0) {
+      return { ok: false, error: 'PLAY_CONTROL_ABSENT', before }
+    }
+    await play.click({ timeout: 5000, noWaitAfter: true })
+    const confirmed = await this.waitUntil((state) => state.playing === true, 8000)
+    const after = confirmed.state ?? (await this.readState())
+    return { ok: Boolean(confirmed.ok && after.playing), before, after }
   }
 
   async pause() {
