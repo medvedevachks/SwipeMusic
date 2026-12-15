@@ -1,6 +1,7 @@
 # ZAYCEV-06 — Browser Bot
 
 Branch: `feature/zaycev-06-browser-bot`  
+Implementation SHA: `ba376edcac849e6fff1d2131a5b61d7370dc2ff8`  
 Base: `develop` (`a0ea335`)  
 Date: 2026-12-15  
 Production / Yandex / AudioPlayer / WebRTC: **not modified**
