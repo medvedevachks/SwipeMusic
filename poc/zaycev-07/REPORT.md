@@ -122,7 +122,7 @@ Play, Pause, Next, Previous и поиск идут в Browser Bot через `PO
 
 Яндекс Музыка, основной AudioPlayer и production не менялись. Аккаунты и DEV-базы не удалялись. Merge и deploy не делались.
 
-Код ZAYCEV-07D: `a07ea48c446b8974406946d3a58010f251974d52`. ZAYCEV-07C: `dbc14d425a02310d42db38d79a3d43bf03b30b83`. Auth для телефона на `.data/swipemusic.sqlite`.
+Код ZAYCEV-07E: `9682b9eab0df9dff8dbeaaa6e27ec5fe884ec8b0`. ZAYCEV-07D: `a07ea48c446b8974406946d3a58010f251974d52`. ZAYCEV-07C: `dbc14d425a02310d42db38d79a3d43bf03b30b83`. Auth для телефона на `.data/swipemusic.sqlite`. TURN слушает `192.168.1.76:3478`.
 
 ## Запуск
 
