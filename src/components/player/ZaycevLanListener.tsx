@@ -7,19 +7,17 @@ import {
   readPhoneAudioStats,
   resetZaycevPhoneAudio,
 } from '../../services/zaycevPlayback/phoneAudio.ts'
+import {
+  readZaycevListenRole,
+  readZaycevViewerId,
+  ZAYCEV_LISTEN_ROLE_KEY,
+  type ZaycevListenRole,
+} from '../../services/zaycevPlayback/listenRole.ts'
 import { decideViewerConnect, viewerErrorStopsRetry } from '../../services/zaycevPlayback/viewerClaim.ts'
 import { useZaycevSession, zaycevCommandGeneration } from '../../services/zaycevPlayback/zaycevSession'
 
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
-
-function onLanPhone(): boolean {
-  if (import.meta.env.DEV !== true || typeof window === 'undefined') {
-    return false
-  }
-  const host = window.location.hostname
-  return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1'
-}
 
 function wsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -36,11 +34,15 @@ export default function ZaycevLanListener() {
   const peerRef = useRef<RTCPeerConnection | null>(null)
   const [needsGesture, setNeedsGesture] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  const [role, setRole] = useState<ZaycevListenRole>(() =>
+    readZaycevListenRole(typeof window === 'undefined' ? null : window.localStorage),
+  )
 
   useEffect(() => {
-    if (!onLanPhone()) {
+    if (import.meta.env.DEV !== true || role !== 'receiver') {
       return
     }
+    const viewerId = readZaycevViewerId(window.sessionStorage)
     let stopped = false
     let connecting = false
     let socket: WebSocket | null = null
@@ -99,7 +101,7 @@ export default function ZaycevLanListener() {
       socket = new WebSocket(wsUrl())
       connecting = false
       socket.onopen = () => {
-        socket?.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
+        socket?.send(JSON.stringify({ type: 'hello', role: 'viewer', viewerId }))
       }
       socket.onmessage = (event) => {
         chain = chain.then(async () => {
@@ -231,20 +233,57 @@ export default function ZaycevLanListener() {
         .catch(() => undefined)
     }, 1000)
 
-    return () => {
-      stopped = true
-      window.clearInterval(timer)
+    const releaseOnLeave = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        return
+      }
+      const current = socket
+      if (current && current.readyState === WebSocket.OPEN) {
+        current.send(JSON.stringify({ type: 'bye' }))
+      }
       close()
     }
-  }, [])
+    window.addEventListener('pagehide', releaseOnLeave)
 
-  if (!onLanPhone()) {
+    return () => {
+      stopped = true
+      window.removeEventListener('pagehide', releaseOnLeave)
+      window.clearInterval(timer)
+      const current = socket
+      if (current && current.readyState === WebSocket.OPEN) {
+        current.send(JSON.stringify({ type: 'bye' }))
+      }
+      close()
+    }
+  }, [role])
+
+  if (import.meta.env.DEV !== true) {
     return null
+  }
+
+  const chooseRole = (next: ZaycevListenRole) => {
+    window.localStorage.setItem(ZAYCEV_LISTEN_ROLE_KEY, next)
+    setRole(next)
+    if (next === 'control') {
+      setNote(null)
+    }
   }
 
   return (
     <div className="px-3 pb-1 text-xs text-[var(--color-muted)]" data-testid="zaycev-lan-listener">
-      <audio ref={audioRef} autoPlay playsInline />
+      <p>
+        {role === 'receiver'
+          ? 'Этот экран принимает звук Zaycev.'
+          : 'Локальный режим: только управление, WebRTC не открывается.'}
+      </p>
+      <button
+        type="button"
+        className="min-h-11 rounded-md border border-[var(--color-border)] px-3 py-1"
+        onClick={() => chooseRole(role === 'receiver' ? 'control' : 'receiver')}
+      >
+        {role === 'receiver' ? 'Только управление' : 'Слушать на этом устройстве'}
+      </button>
+      {role === 'receiver' ? <audio ref={audioRef} autoPlay playsInline /> : null}
       {note ? <p>{note}</p> : null}
       {needsGesture ? (
         <button

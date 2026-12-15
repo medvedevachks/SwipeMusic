@@ -14,7 +14,7 @@ import {
   noteZaycevPhoneAudio,
   resetZaycevPhoneAudio,
 } from './phoneAudio.ts'
-import { decideViewerConnect, viewerErrorStopsRetry } from './viewerClaim.ts'
+import { decideViewerConnect, decideViewerHello, viewerErrorStopsRetry } from './viewerClaim.ts'
 
 test('silence and a stale connection do not confirm playback', () => {
   const stale = resetZaycevPhoneAudio()
@@ -98,6 +98,37 @@ test('a second viewer does not take an occupied slot', () => {
   )
   assert.equal(viewerErrorStopsRetry('VIEWER_OCCUPIED'), true)
   assert.equal(viewerErrorStopsRetry('PEER_MISSING'), false)
+  assert.equal(decideViewerHello({ current: null, nextId: 'phone-tab-1' }), 'take')
+  assert.equal(
+    decideViewerHello({ current: { id: 'phone-tab-1', open: false }, nextId: 'phone-tab-2' }),
+    'take',
+  )
+  assert.equal(
+    decideViewerHello({ current: { id: 'pc-tab-1', open: true }, nextId: 'phone-tab-1' }),
+    'occupied',
+  )
+  assert.equal(
+    decideViewerHello({ current: { id: 'phone-tab-1', open: true }, nextId: 'phone-tab-1' }),
+    'replace',
+  )
+})
+
+test('control mode does not open a viewer from the LAN address', () => {
+  const listener = readFileSync(new URL('../../components/player/ZaycevLanListener.tsx', import.meta.url), 'utf8')
+  const session = readFileSync(new URL('./zaycevSession.ts', import.meta.url), 'utf8')
+  assert.equal(listener.includes('location.hostname'), false)
+  assert.match(listener, /role !== 'receiver'/)
+  assert.match(listener, /pagehide/)
+  assert.match(listener, /type: 'bye'/)
+  const listens = session.slice(session.indexOf('function listensHere'), session.indexOf('function waitForPhoneAudio'))
+  assert.match(listens, /zaycevListensHere\(\)/)
+  assert.equal(listens.includes('hostname'), false)
+  const capture = readFileSync(new URL('../../../poc/zaycev-07/capture.html', import.meta.url), 'utf8')
+  assert.match(capture, /gain\.connect\(ctx\.destination\)/)
+  const shareOther = capture.slice(capture.indexOf("querySelector('#share-other')"))
+  const stopAt = shareOther.indexOf('tone = null')
+  const shareAt = shareOther.indexOf('share(false)')
+  assert.ok(stopAt > 0 && shareAt > stopAt)
 })
 
 test('zaycev hides the previous progress and seek', () => {

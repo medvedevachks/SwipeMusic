@@ -390,7 +390,14 @@
     }
 
     document.querySelector('#share-self').addEventListener('click', () => share(true))
-    document.querySelector('#share-other').addEventListener('click', () => share(false))
+    document.querySelector('#share-other').addEventListener('click', () => {
+      if (tone) {
+        tone.osc.stop()
+        tone.ctx.close()
+        tone = null
+      }
+      share(false)
+    })
   </script>
 </body>
 </html>

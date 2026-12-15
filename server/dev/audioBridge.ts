@@ -9,6 +9,7 @@ import type { AppConfig } from '../config/env.ts'
 import { isTrustedProxyPeer } from '../http/clientIp.ts'
 import { peekSession, sendJson } from '../http/currentUser.ts'
 import { currentLanTurn, iceConfigFromTurn } from './lanTurn.ts'
+import { decideViewerHello } from '../../src/services/zaycevPlayback/viewerClaim.ts'
 
 const POC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../poc/zaycev-05')
 
@@ -21,6 +22,8 @@ type BridgeClient = {
   socket: WebSocket
   role: BridgeRole
   userId: string | null
+  viewerId: string | null
+  alive: boolean
 }
 
 type ControlAction = 'play' | 'pause' | 'stop'
@@ -303,6 +306,25 @@ export function attachAudioBridge(
     })
   })
 
+  const viewerBeat = setInterval(() => {
+    const viewer = hub.viewer
+    if (!viewer) {
+      return
+    }
+    if (viewer.alive === false) {
+      viewer.socket.terminate()
+      return
+    }
+    viewer.alive = false
+    try {
+      viewer.socket.ping()
+    } catch {
+      viewer.socket.terminate()
+    }
+  }, 15_000)
+  viewerBeat.unref?.()
+  server.on('close', () => clearInterval(viewerBeat))
+
   wss.on(
     'connection',
     (
@@ -346,17 +368,34 @@ export function attachAudioBridge(
               /* ignore */
             }
           }
+          const viewerId =
+            role === 'viewer' &&
+            typeof msg.viewerId === 'string' &&
+            /^[A-Za-z0-9-]{8,80}$/.test(msg.viewerId)
+              ? msg.viewerId
+              : null
           if (role === 'viewer' && hub.viewer && hub.viewer.socket !== socket) {
-            if (hub.viewer.socket.readyState === hub.viewer.socket.OPEN) {
+            const decision = decideViewerHello({
+              current: {
+                id: hub.viewer.viewerId,
+                open: hub.viewer.socket.readyState === hub.viewer.socket.OPEN,
+              },
+              nextId: viewerId,
+            })
+            if (decision === 'occupied') {
               send(socket, { type: 'error', error: 'VIEWER_OCCUPIED' })
               socket.close(4003, 'viewer occupied')
               return
             }
+            const previous = hub.viewer
             hub.viewer = null
             hub.state.viewerConnected = false
+            if (previous.socket.readyState === previous.socket.OPEN) {
+              previous.socket.close(4001, 'replaced')
+            }
           }
 
-          client = { socket, role, userId: auth.userId }
+          client = { socket, role, userId: auth.userId, viewerId, alive: true }
           if (role === 'publisher') {
             hub.publisher = client
             hub.state.publisherConnected = true
@@ -379,6 +418,13 @@ export function attachAudioBridge(
 
         if (!client) {
           send(socket, { type: 'error', error: 'NOT_REGISTERED' })
+          return
+        }
+        client.alive = true
+
+        if (type === 'bye') {
+          detach(hub, client)
+          socket.close()
           return
         }
 
@@ -436,8 +482,14 @@ export function attachAudioBridge(
         send(socket, { type: 'error', error: 'UNKNOWN_TYPE' })
       })
 
-      socket.on('close', () => {
+      socket.on('pong', () => {
         if (client) {
+          client.alive = true
+        }
+      })
+
+      socket.on('close', () => {
+        if (client && (hub.viewer === client || hub.publisher === client)) {
           detach(hub, client)
         }
       })
