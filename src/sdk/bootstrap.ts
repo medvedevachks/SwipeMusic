@@ -76,6 +76,15 @@ export function bootstrapProviderPlugins(): void {
     registerPlugin(plugin)
   }
 
+  // ZAYCEV-04: в DEV включаем источник для поиска (playback — внешняя страница).
+  if (import.meta.env.DEV) {
+    try {
+      sourceManager.enableSource('zaycev')
+    } catch {
+      // Источник может отсутствовать в реестре до sync — игнорируем.
+    }
+  }
+
   pluginRegistry.syncEnabledFromSourceManager()
 
   if (!pluginRegistry.isBootstrapped()) {

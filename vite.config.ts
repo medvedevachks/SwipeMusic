@@ -102,7 +102,8 @@ export default defineConfig(({ mode }) => ({
               url.pathname.startsWith('/api/me/') ||
               url.pathname.startsWith('/api/yandex-music') ||
               url.pathname.startsWith('/api/yandex-oauth') ||
-              url.pathname === '/api/yandex-fetch',
+              url.pathname === '/api/yandex-fetch' ||
+              url.pathname.startsWith('/api/dev/'),
             handler: 'NetworkOnly',
           },
         ],
@@ -142,6 +143,15 @@ export default defineConfig(({ mode }) => ({
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
       },
+      ...(mode === 'lan'
+        ? {}
+        : {
+            '/api/dev': {
+              target: 'http://127.0.0.1:8787',
+              changeOrigin: true,
+              ws: true,
+            },
+          }),
     },
   },
   preview: {
@@ -171,6 +181,11 @@ export default defineConfig(({ mode }) => ({
       '/api/yandex-fetch': {
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
+      },
+      '/api/dev': {
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
+        ws: true,
       },
     },
   },

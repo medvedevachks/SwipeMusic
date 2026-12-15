@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Audio Bridge Viewer Smoke</title>
+  </head>
+  <body>
+    <audio id="a" autoplay playsinline controls></audio>
+    <pre id="log"></pre>
+    <script type="module">
+      const params = new URLSearchParams(location.search)
+      const signal =
+        params.get('signal') ||
+        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/dev/audio-bridge/ws`
+
+      const logEl = document.getElementById('log')
+      const log = (t) => {
+        logEl.textContent += `${t}\n`
+        console.log(t)
+      }
+
+      let pc = null
+      const pending = []
+      const ws = new WebSocket(signal)
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
+        log('ws open')
+      }
+
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(String(ev.data))
+        if (msg.type === 'registered') {
+          window.__registered = true
+          log('registered')
+          return
+        }
+        if (msg.type === 'offer') {
+          pc = new RTCPeerConnection({
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+          })
+          pc.onicecandidate = (e) => {
+            if (e.candidate) {
+              ws.send(JSON.stringify({ type: 'ice', candidate: e.candidate.toJSON() }))
+            }
+          }
+          pc.ontrack = async (e) => {
+            const stream = e.streams[0] || new MediaStream([e.track])
+            const a = document.getElementById('a')
+            a.srcObject = stream
+            await a.play().catch(() => {})
+            window.__stream = stream
+            window.__track = e.track
+            const ctx = new AudioContext()
+            const src = ctx.createMediaStreamSource(stream)
+            const analyser = ctx.createAnalyser()
+            analyser.fftSize = 2048
+            src.connect(analyser)
+            window.__analyser = analyser
+            window.__audioCtx = ctx
+            log(`track ${e.track.readyState}`)
+          }
+          await pc.setRemoteDescription(msg.sdp)
+          while (pending.length) {
+            await pc.addIceCandidate(pending.shift())
+          }
+          const answer = await pc.createAnswer()
+          await pc.setLocalDescription(answer)
+          ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription }))
+          log('answer sent')
+          return
+        }
+        if (msg.type === 'ice') {
+          if (!pc || !pc.remoteDescription) {
+            pending.push(msg.candidate)
+          } else {
+            await pc.addIceCandidate(msg.candidate)
+          }
+        }
+      }
+
+      window.__control = (action) => ws.send(JSON.stringify({ type: 'control', action }))
+      window.__level = () => {
+        const analyser = window.__analyser
+        if (!analyser) {
+          return 0
+        }
+        const data = new Uint8Array(analyser.frequencyBinCount)
+        analyser.getByteFrequencyData(data)
+        let sum = 0
+        for (const v of data) {
+          sum += v
+        }
+        return sum / data.length
+      }
+    </script>
+  </body>
+</html>
