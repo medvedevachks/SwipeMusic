@@ -30,7 +30,7 @@ Play / Pause / Next / Previous идут в Browser Bot. Название и ис
 
 ## Проверки на ПК
 
-`npm test` — 1154 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
+`npm test` — 1155 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
 
 После перезапуска только стенда (auth `8787` и Vite `5173` не трогались):
 
@@ -45,6 +45,10 @@ Play / Pause / Next / Previous идут в Browser Bot. Название и ис
 ## Поиск
 
 `/api/dev/zaycev-html` для «Крылья» отвечает 200 и содержит `data-qa="track-link"`, в том числе Rozhden `247742/24774258`. «Корж» содержит Макс Корж, «Мотылёк» `245116/24511687`. Ноль треков в Swipe было из-за LAN Vite: запрос не проксировался и приходил `index.html` приложения. Парсер больше не зависит от порядка `href` и `data-qa`.
+
+## Play на странице трека
+
+Кнопка «Слушать» (`data-qa=listen-track-button`) отсутствует в первом HTML и появляется после JS. Скрытые `track-play` на карточках не используются. Если кнопки нет, бот пишет в лог URL, состояние плеера и найденные элементы. После клика по-прежнему проверяются название, playing и движение прогресса.
 
 ## Страница исполнителя
 
