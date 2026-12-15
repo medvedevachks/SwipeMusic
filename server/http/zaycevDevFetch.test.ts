@@ -107,3 +107,142 @@ test('handleZaycevDevHtmlFetch rejects a non-loopback peer', async () => {
   assert.equal(res.statusCode, 403)
   assert.match(res.body, /LOOPBACK_ONLY/)
 })
+
+function mockResponse() {
+  return {
+    headersSent: false,
+    statusCode: 0,
+    body: '',
+    writeHead(code: number) {
+      this.statusCode = code
+    },
+    end(payload?: string | Buffer) {
+      this.body = String(payload ?? '')
+    },
+  } as unknown as ServerResponse & { statusCode: number; body: string }
+}
+
+test('handleZaycevDevHtmlFetch rejects a redirect off zaycev and a private hop', async () => {
+  const foreign = mockResponse()
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/start'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    foreign,
+    {
+      nodeEnv: 'development',
+      resolveHost: async () => ['176.58.34.241'],
+      upstream: async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://evil.example/x' },
+        }),
+    },
+  )
+  assert.equal(foreign.statusCode, 400)
+  assert.match(foreign.body, /HOST_FORBIDDEN/)
+
+  const privateHop = mockResponse()
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/start'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    privateHop,
+    {
+      nodeEnv: 'development',
+      resolveHost: async (host: string) =>
+        host === 'files.zaycev.net' ? ['10.1.1.1'] : ['176.58.34.241'],
+      upstream: async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://files.zaycev.net/a' },
+        }),
+    },
+  )
+  assert.equal(privateHop.statusCode, 400)
+  assert.match(privateHop.body, /ADDRESS_FORBIDDEN/)
+})
+
+test('handleZaycevDevHtmlFetch rejects an unexpected final URL', async () => {
+  const res = mockResponse()
+  const landed = new Response('<html>ok</html>', { status: 200 })
+  Object.defineProperty(landed, 'url', { value: 'https://evil.example/landed' })
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/page'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    res,
+    {
+      nodeEnv: 'development',
+      resolveHost: async () => ['176.58.34.241'],
+      upstream: async () => landed,
+    },
+  )
+  assert.equal(res.statusCode, 400)
+  assert.match(res.body, /HOST_FORBIDDEN/)
+})
+
+test('handleZaycevDevHtmlFetch stops when the body exceeds the limit', async () => {
+  const res = mockResponse()
+  let pulled = 0
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulled += 1
+      controller.enqueue(new TextEncoder().encode('0123456789'))
+      if (pulled >= 4) {
+        controller.close()
+      }
+    },
+  })
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/page'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    res,
+    {
+      nodeEnv: 'development',
+      maxBytes: 25,
+      resolveHost: async () => ['176.58.34.241'],
+      upstream: async () =>
+        new Response(stream, { status: 200, headers: { 'content-type': 'text/html' } }),
+    },
+  )
+  assert.equal(res.statusCode, 502)
+  assert.match(res.body, /UPSTREAM_TOO_LARGE/)
+  assert.equal(res.body.includes('0123456789'), false)
+})
+
+test('handleZaycevDevHtmlFetch aborts a slow upstream', async () => {
+  const res = mockResponse()
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/page'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    res,
+    {
+      nodeEnv: 'development',
+      timeoutMs: 30,
+      resolveHost: async () => ['176.58.34.241'],
+      upstream: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const error = new Error('timeout')
+            error.name = 'TimeoutError'
+            reject(error)
+          })
+        }),
+    },
+  )
+  assert.equal(res.statusCode, 504)
+  assert.match(res.body, /UPSTREAM_TIMEOUT/)
+})

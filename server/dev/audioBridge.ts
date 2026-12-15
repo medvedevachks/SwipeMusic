@@ -44,15 +44,57 @@ export type AudioBridgeContext = {
   config: AppConfig
 }
 
-function isFeatureEnabled(config: AppConfig, env: NodeJS.ProcessEnv = process.env): boolean {
-  if (env.SWIPE_DEV_AUDIO_BRIDGE === '1') {
-    return true
+export const AUDIO_BRIDGE_MIN_SECRET = 16
+
+export function audioBridgeSecret(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+  if (value.length < AUDIO_BRIDGE_MIN_SECRET) {
+    return null
   }
-  return config.nodeEnv !== 'production'
+  return value
 }
 
-function publisherToken(env: NodeJS.ProcessEnv = process.env): string {
-  return env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() || 'dev-audio-bridge-local'
+/** Production never enables the bridge, including when a flag or secret is set. */
+export function isAudioBridgeEnabled(
+  nodeEnv: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (nodeEnv === 'production') {
+    return false
+  }
+  return audioBridgeSecret(env) !== null
+}
+
+function isFeatureEnabled(config: AppConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  return isAudioBridgeEnabled(config.nodeEnv, env)
+}
+
+function bridgeOriginAllowed(
+  origin: string | string[] | undefined,
+  allowed: readonly string[],
+): boolean {
+  const value = Array.isArray(origin) ? origin[0] : origin
+  if (!value) {
+    return false
+  }
+  const trimmed = value.trim()
+  if (allowed.includes(trimmed)) {
+    return true
+  }
+  let url: URL
+  try {
+    url = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (url.origin !== trimmed) {
+    return false
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return false
+  }
+  const host = url.hostname.toLowerCase()
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1'
 }
 
 function nowIso(): string {
@@ -139,7 +181,10 @@ function authorizeUpgrade(
   req: IncomingMessage,
   context: AudioBridgeContext,
 ): { ok: true; userId: string | null; via: 'session' | 'token' } | { ok: false; status: number; error: string } {
-  const expected = publisherToken()
+  const expected = audioBridgeSecret()
+  if (!expected) {
+    return { ok: false, status: 404, error: 'NOT_FOUND' }
+  }
 
   const auth = req.headers.authorization
   if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
@@ -153,15 +198,6 @@ function authorizeUpgrade(
   const protoToken = readBearerFromProtocols(req.headers['sec-websocket-protocol'])
   if (protoToken) {
     if (protoToken === expected) {
-      return { ok: true, userId: null, via: 'token' }
-    }
-    return { ok: false, status: 401, error: 'INVALID_TOKEN' }
-  }
-
-  const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-  const queryToken = url.searchParams.get('token')
-  if (queryToken) {
-    if (queryToken === expected) {
       return { ok: true, userId: null, via: 'token' }
     }
     return { ok: false, status: 401, error: 'INVALID_TOKEN' }
@@ -228,6 +264,12 @@ export function attachAudioBridge(
       return
     }
 
+    if (!bridgeOriginAllowed(req.headers.origin, context.config.allowedOrigins)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      socket.destroy()
+      return
+    }
+
     const auth = authorizeUpgrade(req, context)
     if (!auth.ok) {
       socket.write(`HTTP/1.1 ${auth.status} Unauthorized\r\nConnection: close\r\n\r\n`)
@@ -284,11 +326,13 @@ export function attachAudioBridge(
             }
           }
           if (role === 'viewer' && hub.viewer && hub.viewer.socket !== socket) {
-            try {
-              hub.viewer.socket.close(4001, 'replaced')
-            } catch {
-              /* ignore */
+            if (hub.viewer.socket.readyState === hub.viewer.socket.OPEN) {
+              send(socket, { type: 'error', error: 'VIEWER_OCCUPIED' })
+              socket.close(4003, 'viewer occupied')
+              return
             }
+            hub.viewer = null
+            hub.state.viewerConnected = false
           }
 
           client = { socket, role, userId: auth.userId }
@@ -341,15 +385,7 @@ export function attachAudioBridge(
             broadcastState(hub)
             return
           }
-          if (msg.action === 'stop') {
-            setAudio(hub, 'stopped')
-          } else if (msg.action === 'play') {
-            setAudio(hub, 'playing')
-          } else {
-            setAudio(hub, 'paused')
-          }
           send(hub.publisher.socket, { type: 'control', action: msg.action })
-          broadcastState(hub)
           return
         }
 
@@ -423,10 +459,12 @@ export function handleAudioBridgeHttp(
   if (method === 'GET' && path === `${AUDIO_BRIDGE_HTTP_PREFIX}/status`) {
     const session = peekSession(req, context)
     const auth = req.headers.authorization
+    const secret = audioBridgeSecret()
     const tokenOk =
+      secret !== null &&
       typeof auth === 'string' &&
       auth.startsWith('Bearer ') &&
-      auth.slice('Bearer '.length).trim() === publisherToken()
+      auth.slice('Bearer '.length).trim() === secret
     if (!session && !tokenOk) {
       sendJson(res, 401, { error: 'UNAUTHENTICATED' })
       return true

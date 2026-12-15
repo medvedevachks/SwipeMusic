@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
 const root = dirname(fileURLToPath(import.meta.url))
 const repo = join(root, '..', '..')
 const tonePath = join(root, 'fixtures', 'tone.wav')
-const token = 'dev-audio-bridge-local'
+const token = 'zaycev-07-bridge-secret'
 
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH) {
   const base = process.env.LOCALAPPDATA || join(homedir(), '.cache')
@@ -134,8 +134,8 @@ try {
   const pageUrl =
     `http://127.0.0.1:${pubPort}/publisher.html` +
     `?signal=${encodeURIComponent(signal)}` +
-    `&token=${encodeURIComponent(token)}` +
-    `&audio=${encodeURIComponent(audioUrl)}`
+    `&audio=${encodeURIComponent(audioUrl)}` +
+    `#token=${encodeURIComponent(token)}`
   await pub.goto(pageUrl)
   await pub.waitForFunction(() => window.__audioBridge != null, null, { timeout: 15000 })
 
@@ -241,7 +241,11 @@ try {
 } finally {
   auth.kill()
   staticServer.close()
-  rmSync(dataDir, { recursive: true, force: true })
+  try {
+    rmSync(dataDir, { recursive: true, force: true })
+  } catch {
+    /* Windows может ещё держать sqlite сразу после kill. */
+  }
 }
 
 process.exit(failed ? 1 : 0)

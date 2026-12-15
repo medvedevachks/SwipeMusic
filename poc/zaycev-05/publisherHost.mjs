@@ -7,7 +7,11 @@ import { chromium } from 'playwright'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(root, '..', '..')
-const token = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() || 'dev-audio-bridge-local'
+const token = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+if (token.length < 16) {
+  console.error('SWIPE_DEV_AUDIO_BRIDGE_TOKEN is required (16+ characters, no default)')
+  process.exit(1)
+}
 const signalHttp = process.env.SWIPE_AUTH_URL?.trim() || 'http://127.0.0.1:8787'
 const signalWs = signalHttp.replace(/^http/, 'ws') + '/api/dev/audio-bridge/ws'
 const tonePath = join(root, 'fixtures', 'tone.wav')
@@ -113,8 +117,8 @@ const audioUrl = `http://127.0.0.1:${port}/fixtures/tone.wav`
 const pageUrl =
   `http://127.0.0.1:${port}/publisher.html` +
   `?signal=${encodeURIComponent(signalWs)}` +
-  `&token=${encodeURIComponent(token)}` +
-  `&audio=${encodeURIComponent(audioUrl)}`
+  `&audio=${encodeURIComponent(audioUrl)}` +
+  `#token=${encodeURIComponent(token)}`
 
 const { executablePath, headed } = ensureChromiumInstalled()
 

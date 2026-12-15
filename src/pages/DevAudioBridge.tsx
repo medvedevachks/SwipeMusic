@@ -188,12 +188,8 @@ export default function DevAudioBridge() {
   const control = useCallback(
     (action: 'play' | 'pause' | 'stop') => {
       send({ type: 'control', action })
-      if (action === 'stop') {
-        cleanupPeer()
-        setPhase((prev) => (prev === 'idle' ? prev : 'connected'))
-      }
     },
-    [cleanupPeer, send],
+    [send],
   )
 
   useEffect(() => () => disconnect(), [disconnect])

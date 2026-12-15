@@ -9,6 +9,11 @@ import { loadConfig } from '../config/env.ts'
 import { openDatabase } from '../db/database.ts'
 import { listenAuthServer } from '../http/server.ts'
 import type { MailSender } from '../mail/MailSender.ts'
+import { isAudioBridgeEnabled } from './audioBridge.ts'
+
+const BRIDGE_SECRET = 'zaycev-07-bridge-secret'
+process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN = BRIDGE_SECRET
+const LOOPBACK_ORIGIN = 'http://127.0.0.1:5173'
 
 const mail: MailSender = {
   async sendPasswordReset() {},
@@ -105,7 +110,28 @@ test('audio-bridge status requires auth', async () => {
   }
 })
 
+test('audio bridge stays closed in production even with a flag and secret', () => {
+  assert.equal(
+    isAudioBridgeEnabled('production', {
+      SWIPE_DEV_AUDIO_BRIDGE: '1',
+      SWIPE_DEV_AUDIO_BRIDGE_TOKEN: BRIDGE_SECRET,
+    }),
+    false,
+  )
+  assert.equal(isAudioBridgeEnabled('development', {}), false)
+  assert.equal(
+    isAudioBridgeEnabled('development', { SWIPE_DEV_AUDIO_BRIDGE_TOKEN: 'short' }),
+    false,
+  )
+  assert.equal(
+    isAudioBridgeEnabled('development', { SWIPE_DEV_AUDIO_BRIDGE_TOKEN: BRIDGE_SECRET }),
+    true,
+  )
+})
+
 test('audio-bridge disabled in production without flag', async () => {
+  const previousFlag = process.env.SWIPE_DEV_AUDIO_BRIDGE
+  process.env.SWIPE_DEV_AUDIO_BRIDGE = '1'
   const key = Buffer.alloc(32, 7).toString('base64')
   const ctx = await startServer({
     NODE_ENV: 'production',
@@ -119,6 +145,8 @@ test('audio-bridge disabled in production without flag', async () => {
     const res = await fetch(`${ctx.baseUrl}/api/dev/audio-bridge/status`)
     assert.equal(res.status, 404)
   } finally {
+    if (previousFlag === undefined) delete process.env.SWIPE_DEV_AUDIO_BRIDGE
+    else process.env.SWIPE_DEV_AUDIO_BRIDGE = previousFlag
     await closeServer(ctx)
   }
 })
@@ -127,10 +155,10 @@ test('audio-bridge publisher token ws + viewer session signaling', async () => {
   const ctx = await startServer()
   try {
     const user = await register(ctx.baseUrl)
-    const token = 'dev-audio-bridge-local'
-
     const publisher = await new Promise<WebSocket>((resolve, reject) => {
-      const ws = new WebSocket(ctx.wsUrl, [`bearer.${token}`])
+      const ws = new WebSocket(ctx.wsUrl, [`bearer.${BRIDGE_SECRET}`], {
+        headers: { Origin: LOOPBACK_ORIGIN },
+      })
       ws.once('open', () => resolve(ws))
       ws.once('error', reject)
     })
@@ -149,7 +177,7 @@ test('audio-bridge publisher token ws + viewer session signaling', async () => {
 
     const viewer = await new Promise<WebSocket>((resolve, reject) => {
       const ws = new WebSocket(ctx.wsUrl, {
-        headers: { Cookie: user.cookie },
+        headers: { Cookie: user.cookie, Origin: LOOPBACK_ORIGIN },
       })
       ws.once('open', () => resolve(ws))
       ws.once('error', reject)
@@ -184,6 +212,136 @@ test('audio-bridge publisher token ws + viewer session signaling', async () => {
 
     publisher.close()
     viewer.close()
+  } finally {
+    await closeServer(ctx)
+  }
+})
+
+test('audio-bridge rejects a foreign origin and a query-string secret', async () => {
+  const ctx = await startServer()
+  try {
+    const foreign = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(ctx.wsUrl, [`bearer.${BRIDGE_SECRET}`], {
+        headers: { Origin: 'https://evil.example' },
+      })
+      ws.once('unexpected-response', (_req, res) => {
+        resolve(res.statusCode ?? 0)
+      })
+      ws.once('error', () => undefined)
+      ws.once('open', () => reject(new Error('foreign origin was accepted')))
+    })
+    assert.equal(foreign, 403)
+
+    const query = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`${ctx.wsUrl}?token=${BRIDGE_SECRET}`, {
+        headers: { Origin: LOOPBACK_ORIGIN },
+      })
+      ws.once('unexpected-response', (_req, res) => {
+        resolve(res.statusCode ?? 0)
+      })
+      ws.once('error', () => undefined)
+      ws.once('open', () => reject(new Error('query secret was accepted')))
+    })
+    assert.equal(query, 401)
+  } finally {
+    await closeServer(ctx)
+  }
+})
+
+test('audio-bridge keeps a single viewer and confirms playback only from the publisher', async () => {
+  const ctx = await startServer()
+  try {
+    const user = await register(ctx.baseUrl)
+    const publisher = await new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(ctx.wsUrl, [`bearer.${BRIDGE_SECRET}`], {
+        headers: { Origin: LOOPBACK_ORIGIN },
+      })
+      ws.once('open', () => resolve(ws))
+      ws.once('error', reject)
+    })
+    publisher.send(JSON.stringify({ type: 'hello', role: 'publisher' }))
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('publisher register timeout')), 5000)
+      publisher.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as { type: string }
+        if (msg.type === 'registered') {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    })
+
+    const openViewer = () =>
+      new Promise<WebSocket>((resolve, reject) => {
+        const ws = new WebSocket(ctx.wsUrl, {
+          headers: { Cookie: user.cookie, Origin: LOOPBACK_ORIGIN },
+        })
+        ws.once('open', () => resolve(ws))
+        ws.once('error', reject)
+      })
+
+    const first = await openViewer()
+    first.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('viewer register timeout')), 5000)
+      first.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as { type: string }
+        if (msg.type === 'registered') {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    })
+
+    const second = await openViewer()
+    const occupied = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('second viewer timeout')), 5000)
+      second.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as { type: string; error?: string }
+        if (msg.type === 'error') {
+          clearTimeout(timer)
+          resolve(msg.error ?? '')
+        }
+      })
+    })
+    second.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
+    assert.equal(await occupied, 'VIEWER_OCCUPIED')
+
+    const controlSeen = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('control timeout')), 5000)
+      publisher.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as { type: string; action?: string }
+        if (msg.type === 'control') {
+          clearTimeout(timer)
+          resolve(msg.action ?? '')
+        }
+      })
+    })
+    first.send(JSON.stringify({ type: 'control', action: 'play' }))
+    assert.equal(await controlSeen, 'play')
+
+    const status = await fetch(`${ctx.baseUrl}/api/dev/audio-bridge/status`, {
+      headers: { Cookie: user.cookie },
+    })
+    const before = (await status.json()) as { state: { audio: string } }
+    assert.equal(before.state.audio, 'idle')
+
+    const confirmed = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('audio-state timeout')), 5000)
+      first.on('message', (raw) => {
+        const msg = JSON.parse(String(raw)) as { type: string; state?: { audio: string } }
+        if (msg.type === 'state' && msg.state?.audio === 'playing') {
+          clearTimeout(timer)
+          resolve(msg.state.audio)
+        }
+      })
+    })
+    publisher.send(JSON.stringify({ type: 'audio-state', audio: 'playing' }))
+    assert.equal(await confirmed, 'playing')
+
+    publisher.close()
+    first.close()
+    second.close()
   } finally {
     await closeServer(ctx)
   }

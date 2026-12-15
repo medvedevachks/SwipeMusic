@@ -26,8 +26,9 @@
     <pre id="log"></pre>
     <script type="module">
       const params = new URLSearchParams(location.search)
+      const hash = new URLSearchParams(location.hash.replace(/^#/, ''))
       const signalUrl = params.get('signal') || 'ws://127.0.0.1:8787/api/dev/audio-bridge/ws'
-      const token = params.get('token') || 'dev-audio-bridge-local'
+      const token = hash.get('token') || ''
       const audioSrc = params.get('audio') || './fixtures/tone.wav'
 
       const audio = document.getElementById('audio')
@@ -172,7 +173,10 @@
         }
       }
 
-      const proto = `bearer.${token}`
+      if (!token) {
+        log('missing publisher secret')
+      } else {
+      const proto = `bearer.${encodeURIComponent(token)}`
       ws = new WebSocket(signalUrl, [proto])
 
       ws.onopen = () => {
@@ -224,6 +228,7 @@
         startPeer,
       }
       log('publisher boot')
+      }
     </script>
   </body>
 </html>

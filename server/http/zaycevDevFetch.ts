@@ -8,6 +8,8 @@ import {
 } from './yandexFetchPolicy.ts'
 
 const MAX_HTML_BYTES = 2_000_000
+const FETCH_TIMEOUT_MS = 12_000
+const MAX_REDIRECTS = 4
 const ALLOWED_HOSTS = new Set([
   'zaycev.net',
   'www.zaycev.net',
@@ -18,6 +20,8 @@ export type ZaycevDevFetchContext = {
   nodeEnv: string
   resolveHost?: HostResolver
   upstream?: (url: string, init?: RequestInit) => Promise<Response>
+  timeoutMs?: number
+  maxBytes?: number
 }
 
 function normalizeHost(hostname: string): string {
@@ -66,9 +70,140 @@ export async function validateZaycevHtmlTarget(
   return { ok: true, url }
 }
 
+function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false
+  }
+  const name = (error as { name?: string }).name
+  return name === 'AbortError' || name === 'TimeoutError'
+}
+
+async function readLimitedBody(
+  response: Response,
+  maxBytes: number,
+): Promise<{ ok: true; body: Buffer } | { ok: false; error: 'UPSTREAM_TOO_LARGE' | 'UPSTREAM_NETWORK' }> {
+  const declared = response.headers.get('content-length')
+  if (declared !== null) {
+    const size = Number(declared)
+    if (!Number.isFinite(size) || size < 0 || size > maxBytes) {
+      await response.body?.cancel().catch(() => undefined)
+      return { ok: false, error: 'UPSTREAM_TOO_LARGE' }
+    }
+  }
+  if (!response.body) {
+    return { ok: true, body: Buffer.alloc(0) }
+  }
+  const reader = response.body.getReader()
+  const chunks: Buffer[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const step = await reader.read()
+      if (step.done) {
+        break
+      }
+      total += step.value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return { ok: false, error: 'UPSTREAM_TOO_LARGE' }
+      }
+      chunks.push(Buffer.from(step.value))
+    }
+  } catch {
+    return { ok: false, error: 'UPSTREAM_NETWORK' }
+  }
+  return { ok: true, body: Buffer.concat(chunks) }
+}
+
+async function fetchZaycevPage(
+  start: URL,
+  context: ZaycevDevFetchContext,
+): Promise<{ ok: true; response: Response } | { ok: false; error: string }> {
+  const resolveHost = context.resolveHost ?? resolveHostAddresses
+  const upstream = context.upstream ?? ((url, init) => fetch(url, init))
+  const timeoutMs = context.timeoutMs ?? FETCH_TIMEOUT_MS
+  let current = start
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    const validated = await validateZaycevHtmlTarget(current.toString(), resolveHost)
+    if (!validated.ok) {
+      return validated
+    }
+    current = validated.url
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    let response: Response
+    try {
+      response = await Promise.race([
+        upstream(current.toString(), {
+          method: 'GET',
+          headers: {
+            Accept: 'text/html,application/xhtml+xml',
+            'User-Agent':
+              'Mozilla/5.0 (compatible; SwipeMusicDevZaycev/0.1; +local-dev)',
+          },
+          redirect: 'manual',
+          signal: controller.signal,
+        }),
+        new Promise<Response>((_resolve, reject) => {
+          controller.signal.addEventListener('abort', () => {
+            const error = new Error('timeout')
+            error.name = 'TimeoutError'
+            reject(error)
+          })
+        }),
+      ])
+    } catch (error) {
+      if (isAbortError(error)) {
+        return { ok: false, error: 'UPSTREAM_TIMEOUT' }
+      }
+      return { ok: false, error: 'UPSTREAM_NETWORK' }
+    } finally {
+      clearTimeout(timer)
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location')
+      await response.body?.cancel().catch(() => undefined)
+      if (!location) {
+        return { ok: false, error: 'REDIRECT_MISSING' }
+      }
+      if (hop === MAX_REDIRECTS) {
+        return { ok: false, error: 'REDIRECT_LIMIT' }
+      }
+      try {
+        current = new URL(location, current)
+      } catch {
+        return { ok: false, error: 'INVALID_URL' }
+      }
+      continue
+    }
+
+    if (response.url && response.url !== current.toString()) {
+      const finalCheck = await validateZaycevHtmlTarget(response.url, resolveHost)
+      if (!finalCheck.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        return finalCheck
+      }
+    }
+    return { ok: true, response }
+  }
+  return { ok: false, error: 'REDIRECT_LIMIT' }
+}
+
+function proxyStatus(error: string): number {
+  if (error === 'UPSTREAM_TIMEOUT') {
+    return 504
+  }
+  if (error === 'UPSTREAM_TOO_LARGE' || error === 'UPSTREAM_NETWORK') {
+    return 502
+  }
+  return 400
+}
+
 /**
  * DEV-only HTML proxy for Zaycev public pages (search/track).
  * Production (`NODE_ENV=production`) → 404.
+ * Each redirect hop and the final URL are checked before the body is kept.
  */
 export async function handleZaycevDevHtmlFetch(
   req: IncomingMessage,
@@ -104,30 +239,20 @@ export async function handleZaycevDevHtmlFetch(
     return
   }
 
-  const upstream = context.upstream ?? ((url, init) => fetch(url, init))
-  let response: Response
-  try {
-    response = await upstream(validated.url.toString(), {
-      method: 'GET',
-      headers: {
-        Accept: 'text/html,application/xhtml+xml',
-        'User-Agent':
-          'Mozilla/5.0 (compatible; SwipeMusicDevZaycev/0.1; +local-dev)',
-      },
-      redirect: 'follow',
-    })
-  } catch {
-    sendJson(res, 502, { error: 'UPSTREAM_NETWORK' })
+  const fetched = await fetchZaycevPage(validated.url, context)
+  if (!fetched.ok) {
+    sendJson(res, proxyStatus(fetched.error), { error: fetched.error })
     return
   }
 
-  const buffer = Buffer.from(await response.arrayBuffer())
-  if (buffer.byteLength > MAX_HTML_BYTES) {
-    sendJson(res, 502, { error: 'UPSTREAM_TOO_LARGE' })
+  const limited = await readLimitedBody(fetched.response, context.maxBytes ?? MAX_HTML_BYTES)
+  if (!limited.ok) {
+    sendJson(res, proxyStatus(limited.error), { error: limited.error })
     return
   }
+  const buffer = limited.body
 
-  res.writeHead(response.status, {
+  res.writeHead(fetched.response.status, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Swipe-Zaycev-Dev': '1',

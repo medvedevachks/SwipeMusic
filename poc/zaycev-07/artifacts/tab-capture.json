@@ -1,0 +1,17 @@
+{
+  "os": "10.0.19045",
+  "browser": "158.0.8127.108",
+  "mediaElements": 0,
+  "capture": {
+    "ok": false,
+    "name": "PermissionTimeout",
+    "message": "permission dialog was not completed"
+  },
+  "constraints": {
+    "displaySurface": true,
+    "suppressLocalAudioPlayback": true
+  },
+  "tabCaptureApi": false,
+  "audioState": "running",
+  "hasGetDisplayMedia": true
+}
