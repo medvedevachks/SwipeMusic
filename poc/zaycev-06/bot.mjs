@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
-import { playerMatchesHit } from './playTarget.mjs'
+import { choosePlayControl, playerMatchesHit, summarizePlayControls } from './playTarget.mjs'
 import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
 import {
   classifySearchSnapshot,
@@ -115,10 +115,49 @@ export class ZaycevBrowser {
     this.searchPollMs = options.searchPollMs ?? 200
   }
 
+  pageClosed() {
+    try {
+      return !this.page || this.page.isClosed()
+    } catch {
+      return true
+    }
+  }
+
+  async reopenPlayer() {
+    if (!this.context) return null
+    let alive = false
+    try {
+      alive = this.context.pages().some((page) => !page.isClosed())
+    } catch {
+      alive = false
+    }
+    if (!alive) {
+      await this.context.close().catch(() => undefined)
+      this.context = null
+      this.page = null
+      this.searchPage = null
+      return null
+    }
+    try {
+      this.page = await this.context.newPage()
+      await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+      await this.dismissOverlays()
+      return { already: false, href: this.page.url(), title: await this.page.title() }
+    } catch {
+      await this.context.close().catch(() => undefined)
+      this.context = null
+      this.page = null
+      this.searchPage = null
+      return null
+    }
+  }
+
   async start() {
-    if (this.page && !this.page.isClosed()) {
+    if (this.page && !this.pageClosed()) {
       return { already: true, href: this.page.url() }
     }
+    const reopened = await this.reopenPlayer()
+    if (reopened) return reopened
     mkdirSync(PROFILE, { recursive: true })
     mkdirSync(this.artifactDir, { recursive: true })
     this.context = await chromium.launchPersistentContext(PROFILE, {
@@ -166,10 +205,13 @@ export class ZaycevBrowser {
   }
 
   async readState() {
-    if (!this.page) {
-      return { connected: false, playing: false }
+    if (this.pageClosed()) {
+      this.page = null
+      return { connected: false, playing: false, error: 'BROWSER_OFFLINE' }
     }
-    const raw = await this.page.evaluate(() => {
+    let raw
+    try {
+      raw = await this.page.evaluate(() => {
       const text = (el) => (el?.innerText || '').replace(/\s+/g, ' ').trim()
       const listen = document.querySelector('[data-qa="listen-track-button"]')
       const info = document.querySelector('[data-qa="player-info"]')
@@ -196,6 +238,8 @@ export class ZaycevBrowser {
         heading: document.querySelector('h1')?.innerText?.replace(/\s+/g, ' ').trim() || null,
         listenLabel: text(listen),
         playerInfo: text(info),
+        playerTitle: info?.querySelector('a[data-qa="track-link"], [data-qa="track-name"]')?.textContent?.replace(/\s+/g, ' ').trim() || null,
+        playerArtist: info?.querySelector('a[data-qa="artist-link"], [data-qa="artist-name"]')?.textContent?.replace(/\s+/g, ' ').trim() || null,
         playing: Boolean(document.querySelector('[data-qa="player-pause"]')) || /пауз/i.test(text(listen)),
         hasNext: Boolean(document.querySelector('[data-qa="player-next"]')),
         hasPrevious: Boolean(document.querySelector('[data-qa="player-previous"]')),
@@ -209,6 +253,19 @@ export class ZaycevBrowser {
         durationSec: audio && Number.isFinite(audio.duration) ? audio.duration : null,
       }
     })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/has been closed|Target closed|Browser closed/i.test(message)) {
+        this.page = null
+        return {
+          connected: false,
+          playing: false,
+          error: 'BROWSER_OFFLINE',
+          message: message.split('\n')[0],
+        }
+      }
+      throw error
+    }
     return {
       connected: true,
       ...raw,
@@ -400,6 +457,82 @@ export class ZaycevBrowser {
     return { ok: true, fragment, count }
   }
 
+  async listPlayControls() {
+    const page = await this.ensure()
+    return page.evaluate(() => {
+      const visible = (el) => {
+        const style = getComputedStyle(el)
+        const rect = el.getBoundingClientRect()
+        return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0
+      }
+      const rows = []
+      const nodes = document.querySelectorAll(
+        '[data-qa="listen-track-button"], [data-qa="player-play"], [data-qa="player-pause"], [data-qa="player-next"], [data-qa="player-previous"], button',
+      )
+      for (const el of nodes) {
+        const qa = el.getAttribute('data-qa')
+        const text = (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        const aria = el.getAttribute('aria-label')
+        const title = el.getAttribute('title')
+        const playLike =
+          qa === 'listen-track-button' ||
+          qa === 'player-play' ||
+          qa === 'player-pause' ||
+          qa === 'player-next' ||
+          qa === 'player-previous' ||
+          /слуш|пауз|play/i.test(`${text} ${aria || ''} ${title || ''}`)
+        if (!playLike) continue
+        rows.push({ qa, text, aria, title, visible: visible(el) })
+        if (rows.length >= 20) break
+      }
+      return rows
+    })
+  }
+
+  logMissingPlayControl(href, state, controls) {
+    const summary = summarizePlayControls(controls)
+    console.warn(
+      `[zaycev-bot] PLAY_CONTROL_ABSENT ${JSON.stringify({
+        href,
+        playing: state?.playing === true,
+        playerInfo: state?.playerInfo ?? null,
+        playerTitle: state?.playerTitle ?? null,
+        controls: summary,
+      })}`,
+    )
+    return summary
+  }
+
+  async waitForPlayChoice(hit, timeoutMs = 12000) {
+    const started = Date.now()
+    let state = await this.readState()
+    let controls = []
+    while (Date.now() - started < timeoutMs) {
+      controls = await this.listPlayControls()
+      const choice = choosePlayControl({ controls, state, hit })
+      if (choice.action !== 'absent') {
+        return { choice, state, controls }
+      }
+      await this.page.waitForTimeout(250)
+      state = await this.readState()
+    }
+    return { choice: { action: 'absent' }, state, controls }
+  }
+
+  absentPlay(state, controls, externalId) {
+    const href = this.page?.url() ?? null
+    const summary = this.logMissingPlayControl(href, state, controls)
+    return {
+      ok: false,
+      error: 'PLAY_CONTROL_ABSENT',
+      message: 'Кнопка воспроизведения не появилась на странице трека.',
+      before: state,
+      href,
+      externalId,
+      controls: summary,
+    }
+  }
+
   async playHit(hit) {
     if (!hit?.pageUrl?.startsWith('https://zaycev.net/pages/') || !hit.externalId) {
       return { ok: false, error: 'HIT_REQUIRED' }
@@ -409,13 +542,16 @@ export class ZaycevBrowser {
       return { ok: false, error: 'OPEN_FAILED', opened, externalId: hit.externalId }
     }
     const page = await this.ensure()
-    const before = await this.readState()
     await this.dismissOverlays()
-    const already = before.playing === true && playerMatchesHit(before.playerInfo, hit).ok
-    if (!already) {
-      const play = page.locator('[data-qa="listen-track-button"]:visible').first()
+    const waited = await this.waitForPlayChoice(hit)
+    const before = waited.state
+    if (waited.choice.action === 'absent') {
+      return this.absentPlay(before, waited.controls, hit.externalId)
+    }
+    if (waited.choice.action === 'click') {
+      const play = page.locator(`[data-qa="${waited.choice.qa}"]:visible`).first()
       if ((await play.count()) === 0) {
-        return { ok: false, error: 'PLAY_CONTROL_ABSENT', before, href: page.url(), externalId: hit.externalId }
+        return this.absentPlay(before, waited.controls, hit.externalId)
       }
       await play.click({ timeout: 5000, noWaitAfter: true })
     }
@@ -492,6 +628,25 @@ export class ZaycevBrowser {
     return { ok: true, href: capture.url() }
   }
 
+  async resumeCurrent() {
+    const before = await this.readState()
+    if (before.playing) {
+      return { ok: true, before, after: before }
+    }
+    const page = await this.ensure()
+    const play = page.locator('[data-qa="player-play"]:visible, [data-qa="listen-track-button"]:visible').first()
+    try {
+      await play.waitFor({ state: 'visible', timeout: 8000 })
+    } catch {
+      const controls = await this.listPlayControls()
+      return this.absentPlay(before, controls, null)
+    }
+    await play.click({ timeout: 5000, noWaitAfter: true })
+    const confirmed = await this.waitUntil((state) => state.playing === true, 8000)
+    const after = confirmed.state ?? (await this.readState())
+    return { ok: Boolean(confirmed.ok && after.playing), before, after }
+  }
+
   async pause() {
     const before = await this.readState()
     if (!before.playing) {
@@ -556,7 +711,7 @@ export class ZaycevBrowser {
   }
 
   async ensure() {
-    if (!this.page || this.page.isClosed()) {
+    if (this.pageClosed()) {
       await this.start()
     }
     return this.page

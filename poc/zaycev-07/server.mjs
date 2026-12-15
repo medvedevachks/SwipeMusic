@@ -132,10 +132,12 @@ export function createStandServer(bot) {
       }
       send(res, 404, { ok: false, error: 'NOT_FOUND' })
     } catch (error) {
+      const message = (error instanceof Error ? error.message : 'unknown').split('\n')[0]
+      process.stderr.write(`zaycev COMMAND_FAILED: ${message}\n`)
       send(res, 500, {
         ok: false,
         error: 'COMMAND_FAILED',
-        message: error instanceof Error ? error.message : 'unknown',
+        message,
       })
     }
   })
@@ -159,6 +161,8 @@ async function dispatch(bot, body, captureUrl) {
       return bot.playHit(body.hit)
     case 'pause':
       return bot.pause()
+    case 'resume':
+      return bot.resumeCurrent()
     case 'next':
       return bot.next()
     case 'previous':

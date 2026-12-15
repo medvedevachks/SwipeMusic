@@ -353,3 +353,73 @@ test('audio-bridge keeps a single viewer and confirms playback only from the pub
     await closeServer(ctx)
   }
 })
+
+test('bye frees the viewer and the same tab replaces its own socket', async () => {
+  const ctx = await startServer()
+  try {
+    const user = await register(ctx.baseUrl)
+    const openViewer = () =>
+      new Promise<WebSocket>((resolve, reject) => {
+        const ws = new WebSocket(ctx.wsUrl, {
+          headers: { Cookie: user.cookie, Origin: LOOPBACK_ORIGIN },
+        })
+        ws.once('open', () => resolve(ws))
+        ws.once('error', reject)
+      })
+    const waitRegistered = (ws: WebSocket) =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('viewer register timeout')), 5000)
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(String(raw)) as { type: string }
+          if (msg.type === 'registered') {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
+      })
+    const waitError = (ws: WebSocket) =>
+      new Promise<string>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('viewer error timeout')), 5000)
+        ws.on('message', (raw) => {
+          const msg = JSON.parse(String(raw)) as { type: string; error?: string }
+          if (msg.type === 'error') {
+            clearTimeout(timer)
+            resolve(msg.error ?? '')
+          }
+        })
+      })
+
+    const phone = await openViewer()
+    const registered = waitRegistered(phone)
+    phone.send(JSON.stringify({ type: 'hello', role: 'viewer', viewerId: 'phone-tab-1' }))
+    await registered
+
+    const other = await openViewer()
+    const occupied = waitError(other)
+    other.send(JSON.stringify({ type: 'hello', role: 'viewer', viewerId: 'pc-tab-1' }))
+    assert.equal(await occupied, 'VIEWER_OCCUPIED')
+
+    const released = new Promise<void>((resolve) => phone.once('close', () => resolve()))
+    phone.send(JSON.stringify({ type: 'bye' }))
+    await released
+    const status = await fetch(`${ctx.baseUrl}/api/dev/audio-bridge/status`, {
+      headers: { Cookie: user.cookie },
+    })
+    const body = (await status.json()) as { state: { viewerConnected: boolean } }
+    assert.equal(body.state.viewerConnected, false)
+
+    const again = await openViewer()
+    const replaced = waitRegistered(again)
+    again.send(JSON.stringify({ type: 'hello', role: 'viewer', viewerId: 'phone-tab-1' }))
+    await replaced
+    const stuck = await openViewer()
+    const stuckRegistered = waitRegistered(stuck)
+    stuck.send(JSON.stringify({ type: 'hello', role: 'viewer', viewerId: 'phone-tab-1' }))
+    await stuckRegistered
+    again.close()
+    stuck.close()
+    other.close()
+  } finally {
+    await closeServer(ctx)
+  }
+})

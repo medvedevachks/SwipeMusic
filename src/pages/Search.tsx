@@ -12,10 +12,8 @@ import {
 import { isSearchFlowHarnessEnabled } from '../services/continuation/searchFlowHarnessFlag.ts'
 import { albumCatalogPath, artistCatalogPath } from '../navigation/catalogPaths'
 import { getPlaybackIntent } from '../services/playbackIntent'
-import {
-  isZaycevTrack,
-  openZaycevTrackInSite,
-} from '../sources/adapters/zaycev'
+import { isZaycevTrack } from '../sources/adapters/zaycev'
+import { useZaycevSession } from '../services/zaycevPlayback/zaycevSession'
 import { useSearchStore } from '../store/searchStore'
 import { useSwipeDeckSessionStore } from '../store/swipeDeckSessionStore'
 import type { Track } from '../types/track'
@@ -57,14 +55,9 @@ export default function Search() {
   const playSearchResult = (tracks: Track[], selectedTrackId?: string, q?: string) => {
     const selected =
       tracks.find((item) => item.id === selectedTrackId) ?? tracks[0]
-    // Zaycev: нет in-app stream — только официальная страница сайта.
+    // Zaycev: Browser Bot + WebRTC, без второго плеера и без ухода со страницы поиска.
     if (selected && isZaycevTrack(selected)) {
-      const opened = openZaycevTrackInSite(selected.externalId)
-      if (!opened.ok && opened.reason === 'POPUP_BLOCKED') {
-        window.location.assign(
-          `https://zaycev.net/pages/${selected.externalId}.shtml`,
-        )
-      }
+      void useZaycevSession.getState().play(selected)
       return
     }
 

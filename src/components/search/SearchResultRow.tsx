@@ -51,7 +51,7 @@ export function SearchResultRow({
         onClick={onPlay}
         aria-label={
           track.sourceId === 'zaycev'
-            ? `Открыть на Zaycev.net: ${track.title} — ${track.artist}`
+            ? `Воспроизвести ${track.title} — ${track.artist}`
             : `Воспроизвести ${track.title} — ${track.artist}`
         }
         data-testid="search-result-play"

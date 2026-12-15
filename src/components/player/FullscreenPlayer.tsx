@@ -45,6 +45,9 @@ import { usePlaybackFallbackUxStore } from '../../store/playbackFallbackUxStore'
 import { useGlobalPlayerStore } from '../../store/playerStore'
 import type { SwipeDirection } from '../../types/gesture'
 import type { Track } from '../../types/track'
+import { presentZaycevPlayer } from '../../services/zaycevPlayback/decide'
+import { zaycevLegacyMedia } from '../../services/zaycevPlayback/legacyControls'
+import { useZaycevSession } from '../../services/zaycevPlayback/zaycevSession'
 import { getSourceDisplayName } from '../../utils/sourceDisplay'
 import { SwipeHeartBurst } from '../SwipeHeartBurst'
 import {
@@ -91,7 +94,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
 
   const currentTrack = useGlobalPlayerStore((s) => s.currentTrack)
   const pendingTrack = useGlobalPlayerStore((s) => s.pendingTrack)
-  const playing = useGlobalPlayerStore((s) => s.playing)
+  const storePlaying = useGlobalPlayerStore((s) => s.playing)
   const buffering = useGlobalPlayerStore((s) => s.buffering)
   const loading = useGlobalPlayerStore((s) => s.loading)
   const currentTime = useGlobalPlayerStore((s) => s.currentTime)
@@ -150,10 +153,23 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
   const displayTrackIdRef = useRef<string | null>(null)
   const likeInFlightGateRef = useRef(createTrackLikeInFlightGate())
 
-  const displayTrack = pendingTrack ?? currentTrack
-  const switching = Boolean(pendingTrack)
-  const canControl = Boolean(currentTrack) && !switching
-  const busy = switching || buffering || loading
+  const zaycev = useZaycevSession()
+  const zaycevView = presentZaycevPlayer({
+    phase: zaycev.phase,
+    title: zaycev.title,
+    artist: zaycev.artist,
+    heard: zaycev.heard,
+  })
+  const storeTrack = pendingTrack ?? currentTrack
+  const displayTrack = zaycevView.active && zaycev.track
+    ? { ...zaycev.track, title: zaycevView.title ?? zaycev.track.title, artist: zaycevView.artist ?? zaycev.track.artist }
+    : storeTrack
+  const playing = zaycevView.active ? zaycevView.playing : storePlaying
+  const switching = zaycevView.active ? zaycev.phase === 'starting' : Boolean(pendingTrack)
+  const canControl = zaycevView.active
+    ? zaycevView.canTransport
+    : Boolean(currentTrack) && !switching
+  const busy = switching || (!zaycevView.active && (buffering || loading))
   const launching = busy && !playing
   const actionTrack = resolveFullscreenActionTrack({ currentTrack, pendingTrack })
 
@@ -212,7 +228,12 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
     ? formatFavoritesGestureHint(FAVORITES_PLAYER_GESTURE_CONFIG)
     : null
 
-  const sourceLabel = displayTrack ? getSourceDisplayName(displayTrack.sourceId) : null
+  const progress = zaycevLegacyMedia(zaycevView.active, currentTime, duration)
+  const sourceLabel = zaycevView.active
+    ? zaycevView.sourceLabel
+    : displayTrack
+      ? getSourceDisplayName(displayTrack.sourceId)
+      : null
   const coverStyle = displayTrack?.coverUrl
     ? { backgroundImage: `url(${displayTrack.coverUrl})` }
     : { backgroundColor: displayTrack?.coverColor ?? 'var(--color-accent)' }
@@ -265,12 +286,40 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
   }, [onClose, catalogSheetOpen, menuOpen])
 
   const togglePlay = () => {
+    if (zaycevView.active) {
+      if (zaycevView.playing || zaycev.phase === 'starting') {
+        void zaycev.pause()
+        return
+      }
+      if (zaycev.phase === 'paused') {
+        void zaycev.resume()
+        return
+      }
+      void zaycev.recover()
+      return
+    }
     if (playing) {
       pause()
       return
     }
     void resume()
   }
+
+  const transportNext = useCallback(() => {
+    if (useZaycevSession.getState().phase !== 'idle') {
+      void useZaycevSession.getState().next()
+      return
+    }
+    void next()
+  }, [next])
+
+  const transportPrevious = useCallback(() => {
+    if (useZaycevSession.getState().phase !== 'idle') {
+      void useZaycevSession.getState().previous()
+      return
+    }
+    void previous()
+  }, [previous])
 
   const dismissHeart = useCallback((token: number, holdMs: number) => {
     if (heartTimerRef.current) {
@@ -399,7 +448,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
 
   const applyFavoritesGesture = useCallback(
     (direction: SwipeDirection) => {
-      if (!favoritesMode || !actionTrack || !canControl) {
+      if (zaycevView.active || !favoritesMode || !actionTrack || !canControl) {
         return
       }
       const decision = resolveSwipeAction({
@@ -419,22 +468,23 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
       if (decision.action === 'skip') {
         clearCatalogSheet()
         beginSearchFlowCommand('FullscreenPlayer.Favorites.Next')
-        void next()
+        transportNext()
         return
       }
       if (decision.action === 'previous' && decision.canGoPrevious) {
         clearCatalogSheet()
-        void previous()
+        transportPrevious()
       }
     },
     [
       actionTrack,
       canControl,
       favoritesMode,
-      next,
       onLike,
       openCatalog,
-      previous,
+      zaycevView.active,
+      transportNext,
+      transportPrevious,
       queueIndex,
       queueLength,
     ],
@@ -445,7 +495,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
   // filterTaps:false — не глушить pointer/mouse commit.
   const bindFavoritesGesture = useDrag(
     ({ active, movement: [mx, my], velocity: [vx, vy], last }) => {
-      if (!favoritesMode || catalogSheetOpen || menuOpen || !canControl) {
+      if (zaycevView.active || !favoritesMode || catalogSheetOpen || menuOpen || !canControl) {
         return
       }
       const direction = getDirectionFromMovement(mx, my, 28)
@@ -563,7 +613,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                     Источник: {sourceLabel}
                   </p>
                 ) : null}
-                {alternativeCount >= 2 && actionTrack ? (
+                {alternativeCount >= 2 && actionTrack && !zaycevView.active ? (
                   <button
                     type="button"
                     className="block min-h-11 w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
@@ -579,6 +629,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                   type="button"
                   className="block min-h-11 w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
                   onClick={() => {
+                    if (zaycevView.active) return
                     toggleShuffle()
                     setMenuOpen(false)
                   }}
@@ -589,6 +640,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                   type="button"
                   className="block min-h-11 w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
                   onClick={() => {
+                    if (zaycevView.active) return
                     cycleRepeatMode()
                     setMenuOpen(false)
                   }}
@@ -609,6 +661,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                             : 'bg-[var(--color-surface)] text-[var(--color-fg)]',
                         ].join(' ')}
                         onClick={() => {
+                          if (zaycevView.active) return
                           setPlaybackRate(rate)
                           setMenuOpen(false)
                         }}
@@ -622,8 +675,13 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                   <PlayerVolumeControl
                     volume={volume}
                     muted={muted}
-                    onToggleMute={toggleMute}
+                    disabled={zaycevView.active}
+                    onToggleMute={() => {
+                      if (zaycevView.active) return
+                      toggleMute()
+                    }}
                     onVolumeChange={(nextVolume) => {
+                      if (zaycevView.active) return
                       setVolume(nextVolume)
                       if (muted && nextVolume > 0) {
                         setMuted(false)
@@ -684,6 +742,25 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             <p className="truncate text-base text-[var(--color-muted)]">
               {displayTrack?.artist ?? 'Выберите композицию в любом разделе'}
             </p>
+            {sourceLabel ? (
+              <p className="truncate text-xs font-medium uppercase tracking-[0.14em] text-[var(--color-accent)]">
+                {zaycevView.sourceLabel ? `Источник: ${sourceLabel}` : sourceLabel}
+              </p>
+            ) : null}
+            {zaycevView.active && zaycev.message ? (
+              <p className="mt-1 text-xs text-rose-300" data-testid="zaycev-fullscreen-status" role="status">
+                {zaycev.message}
+                {zaycev.action ? (
+                  <button
+                    type="button"
+                    className="ml-2 underline"
+                    onClick={() => void zaycev.recover()}
+                  >
+                    {zaycev.action === 'open-capture' ? 'Открыть захват' : 'Повторить'}
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
             {favoritesGestureHint ? (
               <p
                 className="mt-1 text-xs text-[var(--color-muted)]"
@@ -702,10 +779,13 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
 
         <div className="fullscreen-player-progress">
           <PlayerProgressBar
-            currentTime={currentTime}
-            duration={duration}
-            disabled={!canControl || duration <= 0}
-            onSeek={seek}
+            currentTime={progress.currentTime}
+            duration={progress.duration}
+            disabled={!progress.seekEnabled || !canControl}
+            onSeek={(time) => {
+              if (!progress.seekEnabled || zaycevView.active) return
+              seek(time)
+            }}
           />
         </div>
 
@@ -715,8 +795,11 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             className="deck-key deck-key-utility min-h-11 min-w-11"
             aria-label="Shuffle"
             aria-pressed={shuffleMode === 'ON'}
-            disabled={!canControl}
-            onClick={toggleShuffle}
+            disabled={zaycevView.active || !canControl}
+            onClick={() => {
+              if (zaycevView.active) return
+              toggleShuffle()
+            }}
           >
             <ShuffleIcon className="h-5 w-5" />
           </button>
@@ -727,7 +810,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             disabled={!canControl}
             onClick={() => {
               clearCatalogSheet()
-              void previous()
+              transportPrevious()
             }}
           >
             <PreviousIcon className="h-6 w-6" />
@@ -757,7 +840,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             onClick={() => {
               clearCatalogSheet()
               beginSearchFlowCommand('FullscreenPlayer.Next')
-              void next()
+              transportNext()
             }}
           >
             <NextIcon className="h-6 w-6" />
@@ -767,8 +850,11 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             className="deck-key deck-key-utility min-h-11 min-w-11"
             aria-label={`Repeat: ${repeatMode}`}
             aria-pressed={repeatMode !== 'OFF'}
-            disabled={!canControl}
-            onClick={cycleRepeatMode}
+            disabled={zaycevView.active || !canControl}
+            onClick={() => {
+              if (zaycevView.active) return
+              cycleRepeatMode()
+            }}
           >
             <span className="relative">
               <RepeatIcon className="h-5 w-5" />
@@ -788,8 +874,11 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             aria-label={liked ? 'В избранном' : 'Лайк'}
             aria-pressed={liked}
             data-testid="fullscreen-player-like"
-            disabled={!likeEnabled}
-            onClick={onLike}
+            disabled={zaycevView.active || !likeEnabled}
+            onClick={() => {
+              if (zaycevView.active) return
+              onLike()
+            }}
           >
             <HeartIcon className="h-5 w-5" filled={liked} />
           </button>
@@ -797,8 +886,11 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
             type="button"
             className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm font-medium text-[var(--color-fg)] disabled:opacity-40"
             data-testid="fullscreen-player-catalog"
-            disabled={!actionTrack || catalogBusy}
-            onClick={openCatalog}
+            disabled={zaycevView.active || !actionTrack || catalogBusy}
+            onClick={() => {
+              if (zaycevView.active) return
+              openCatalog()
+            }}
           >
             В каталог
           </button>
@@ -836,9 +928,9 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
                     .join(' ')}
                   aria-current={isCurrent ? 'true' : undefined}
                   data-testid={`fullscreen-player-catalog-track-${track.id}`}
-                  disabled={!canControl && !isCurrent}
+                  disabled={zaycevView.active || (!canControl && !isCurrent)}
                   onClick={() => {
-                    if (isCurrent && playing) {
+                    if (zaycevView.active || (isCurrent && playing)) {
                       return
                     }
                     clearCatalogSheet()
@@ -862,7 +954,7 @@ function FullscreenPlayerPanel({ onClose }: { onClose: () => void }) {
           </div>
         ) : null}
 
-        {error && !ownsPlayerError ? (
+        {error && !ownsPlayerError && !zaycevView.active ? (
           <p className="px-1 text-center text-sm text-rose-500" role="alert">
             {error}
           </p>

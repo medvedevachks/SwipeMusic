@@ -7,6 +7,7 @@ export {
 } from './urls.ts'
 export {
   mapZaycevSearchHitsToTracks,
+  parseZaycevSearchArtists,
   parseZaycevSearchHits,
 } from './parseSearchHtml.ts'
 export { parseZaycevTrackPageHtml } from './parseTrackPageHtml.ts'

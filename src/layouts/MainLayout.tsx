@@ -1,9 +1,12 @@
+import { useEffect } from 'react'
 import { Outlet } from 'react-router-dom'
 import AppHeader from '../components/AppHeader'
 import BottomNav from '../components/BottomNav'
 import BottomPlayer from '../components/player/BottomPlayer'
 import FullscreenPlayer from '../components/player/FullscreenPlayer'
 import PlaybackFallbackHost from '../components/player/PlaybackFallbackHost'
+import ZaycevLanListener from '../components/player/ZaycevLanListener'
+import { armZaycevSourceHandoff } from '../services/zaycevPlayback/zaycevSession'
 import { useGlobalPlayerHotkeys } from '../hooks/useGlobalPlayerHotkeys'
 import { usePlayerQueueBootstrap } from '../hooks/usePlayerQueueBootstrap'
 import { useLibraryPersistenceStore } from '../services/libraryPersistence/statusStore'
@@ -11,6 +14,7 @@ import { useLibraryPersistenceStore } from '../services/libraryPersistence/statu
 export default function MainLayout() {
   usePlayerQueueBootstrap()
   useGlobalPlayerHotkeys()
+  useEffect(() => armZaycevSourceHandoff(), [])
 
   return (
     <div className="app-shell bg-[var(--color-bg)]">
@@ -23,6 +27,7 @@ export default function MainLayout() {
       </main>
       <div className="app-dock">
         <PlaybackFallbackHost />
+        <ZaycevLanListener />
         <BottomPlayer />
         <BottomNav />
       </div>

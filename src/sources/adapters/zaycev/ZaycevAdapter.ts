@@ -38,7 +38,14 @@ async function fetchZaycevHtml(
   if (!response.ok) {
     throw new Error(`[zaycev] HTML proxy HTTP ${response.status}`)
   }
-  return response.text()
+  const html = await response.text()
+  if (
+    !html.includes('data-qa="track-link"') &&
+    /<title>\s*Swipe Music\s*<\/title>/i.test(html)
+  ) {
+    throw new Error('[zaycev] HTML proxy returned the app shell instead of zaycev.net')
+  }
+  return html
 }
 
 /**

@@ -32,6 +32,10 @@ export type CatalogTracksMode =
   | 'paginated'
   /** Spotify: треки собираются из альбомов (нет единого /artist/tracks). */
   | 'album-derived'
+  /** Zaycev: треки со страницы исполнителя. Не полная дискография. */
+  | 'artist-page'
+  /** Zaycev: выборка поиска по имени, отфильтрованная по id. Не дискография. */
+  | 'name-search'
   | 'unsupported'
 
 export type CatalogAlbumDetail = CatalogAlbum & {

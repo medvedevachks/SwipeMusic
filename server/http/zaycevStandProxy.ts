@@ -10,6 +10,7 @@ const ALLOWED_OPS = new Set([
   'search',
   'play',
   'pause',
+  'resume',
   'next',
   'previous',
   'seek',
@@ -148,7 +149,7 @@ export async function handleZaycevStandProxy(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(command.body),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(60_000),
     })
   } catch {
     sendJson(res, 502, { error: 'STAND_OFFLINE' })

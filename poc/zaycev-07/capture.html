@@ -8,12 +8,14 @@
     button { margin: 0 8px 8px 0; padding: 8px 12px; }
     ol { padding-left: 20px; }
     #source, #meter, #status { background: #f4f4f4; padding: 12px; white-space: pre-wrap; margin-top: 8px; }
+    #local-audio { background: #fff6d8; padding: 12px; margin-top: 8px; }
+    #local-audio:empty { display: none; }
     video { display: block; width: 240px; height: 135px; background: #111; margin-top: 8px; }
   </style>
 </head>
 <body>
   <h1>Звук вкладки → WebRTC</h1>
-  <p>Это не плеер Swipe. Chrome сам спросит разрешение. Галочку «Поделиться звуком вкладки» нужно включить руками. Звук, который слышен на компьютере из другой вкладки, в телефон не попадает.</p>
+  <p>Это не плеер Swipe. Chrome сам спросит разрешение. Галочку «Поделиться звуком вкладки» нужно включить руками. Звук, который слышен на компьютере из другой вкладки, в телефон не попадает. Если Chrome умеет глушить выбранную вкладку, её звук не идёт в динамики ПК, но в захват и на телефон остаётся.</p>
   <ol>
     <li>Для своего тона нажмите «Включить свой тон», затем «Разрешить звук этой вкладки».</li>
     <li>В окне Chrome выберите вкладку «Захват звука вкладки», включите звук вкладки и нажмите «Поделиться».</li>
@@ -31,6 +33,7 @@
   <div id="source">Захвачено: ещё нет.</div>
   <div id="meter">Уровень: —. outbound-rtp: —.</div>
   <div id="ice">ICE: кандидаты ещё не собраны.</div>
+  <div id="local-audio"></div>
   <div id="status">Ожидание.</div>
   <script>
     const SIGNAL_FLOOR = 0.01
@@ -44,6 +47,7 @@
       iceEl.textContent = 'Маршрут: локальный TURN. Кандидаты ещё не собраны.'
     }
     const statusEl = document.querySelector('#status')
+    const localAudioEl = document.querySelector('#local-audio')
     const preview = document.querySelector('#preview')
     let tone = null
     let ws = null
@@ -126,6 +130,17 @@
 
     function note(text) {
       statusEl.textContent = text
+    }
+
+    function localPlaybackSupported() {
+      const supported = navigator.mediaDevices.getSupportedConstraints
+        ? navigator.mediaDevices.getSupportedConstraints()
+        : {}
+      return supported.suppressLocalAudioPlayback === true
+    }
+
+    function warnLocalAudio(text) {
+      localAudioEl.textContent = text
     }
 
     function paint(surface) {
@@ -353,12 +368,19 @@
     }
 
     async function share(preferCurrent) {
-      note('Открыто окно Chrome. Выберите вкладку, включите «Поделиться звуком вкладки» и нажмите «Поделиться».')
+      const suppressLocal = localPlaybackSupported()
+      if (suppressLocal) {
+        warnLocalAudio('')
+        note('Открыто окно Chrome. Выберите вкладку, включите «Поделиться звуком вкладки» и нажмите «Поделиться». Звук этой вкладки в динамиках ПК будет выключен.')
+      } else {
+        warnLocalAudio('Этот Chrome не умеет выключать звук вкладки в динамиках. Захват продолжится, музыка Zaycev может быть слышна на ПК.')
+        note('Открыто окно Chrome. Выберите вкладку, включите «Поделиться звуком вкладки» и нажмите «Поделиться».')
+      }
       let stream
       try {
         const options = {
           video: { displaySurface: 'browser' },
-          audio: true,
+          audio: suppressLocal ? { suppressLocalAudioPlayback: true } : true,
           selfBrowserSurface: 'include',
         }
         if (preferCurrent) options.preferCurrentTab = true
@@ -378,6 +400,12 @@
       dropStream()
       currentStream = stream
       const audio = audioTracks[0]
+      const playback = audio.getSettings ? audio.getSettings().suppressLocalAudioPlayback : undefined
+      if (suppressLocal && playback === true) {
+        warnLocalAudio('Звук выбранной вкладки в динамиках ПК выключен. На телефон он передаётся.')
+      } else if (suppressLocal) {
+        warnLocalAudio('Захват есть, но Chrome не подтвердил выключение звука на компьютере. Динамики ПК могут продолжать играть эту вкладку.')
+      }
       const video = videoTracks[0] || null
       const surface = video && video.getSettings ? video.getSettings().displaySurface || null : null
       sourceEl.textContent = captureSource(surface, audio.label, video ? video.label : null)
@@ -390,7 +418,14 @@
     }
 
     document.querySelector('#share-self').addEventListener('click', () => share(true))
-    document.querySelector('#share-other').addEventListener('click', () => share(false))
+    document.querySelector('#share-other').addEventListener('click', () => {
+      if (tone) {
+        tone.osc.stop()
+        tone.ctx.close()
+        tone = null
+      }
+      share(false)
+    })
   </script>
 </body>
 </html>

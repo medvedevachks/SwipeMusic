@@ -34,10 +34,9 @@ import { SAVE_FAILED_MESSAGE } from '../services/libraryPersistence/statusStore'
 import { useAuthStore } from '../store/authStore'
 import { useCanonicalLibraryStore } from '../store/canonicalLibraryStore'
 import { useCollectionStore } from '../store/collectionStore'
-import {
-  isZaycevTrack,
-  openZaycevTrackInSite,
-} from '../sources/adapters/zaycev'
+import { isZaycevTrack } from '../sources/adapters/zaycev'
+import { createTrack } from '../sources/normalizeTrack'
+import { useZaycevSession } from '../services/zaycevPlayback/zaycevSession'
 import { getSourceDisplayName } from '../utils/sourceDisplay'
 import {
   applyCatalogRemoveResult,
@@ -237,12 +236,17 @@ export default function CatalogDetail() {
         Boolean(zaycevCopy) &&
         (item?.copies.every((copy) => isZaycevTrack(copy)) ?? false)
       if (onlyZaycev && zaycevCopy) {
-        const opened = openZaycevTrackInSite(zaycevCopy.externalId)
-        if (!opened.ok && opened.reason === 'POPUP_BLOCKED') {
-          window.location.assign(
-            `https://zaycev.net/pages/${zaycevCopy.externalId}.shtml`,
-          )
-        }
+        void useZaycevSession.getState().play(
+          createTrack({
+            sourceId: zaycevCopy.sourceId,
+            externalId: zaycevCopy.externalId,
+            title: zaycevCopy.title,
+            artist: zaycevCopy.artist,
+            album: zaycevCopy.album ?? undefined,
+            durationMs: zaycevCopy.durationMs ?? undefined,
+            coverUrl: zaycevCopy.artworkUrl,
+          }),
+        )
         return
       }
     }

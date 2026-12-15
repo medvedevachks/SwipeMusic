@@ -7,6 +7,9 @@ import { openManualSourceAlternatives } from '../../services/runtimeFallback/fal
 import { usePlaybackFallbackUxStore } from '../../store/playbackFallbackUxStore'
 import { useCanonicalLibraryStore } from '../../store/canonicalLibraryStore'
 import { useGlobalPlayerStore } from '../../store/playerStore'
+import { presentZaycevPlayer } from '../../services/zaycevPlayback/decide'
+import { zaycevLegacyMedia } from '../../services/zaycevPlayback/legacyControls'
+import { useZaycevSession } from '../../services/zaycevPlayback/zaycevSession'
 import { getSourceDisplayName } from '../../utils/sourceDisplay'
 import {
   MoreIcon,
@@ -30,7 +33,7 @@ export default function BottomPlayer() {
   const currentTrack = useGlobalPlayerStore((s) => s.currentTrack)
   const pendingTrack = useGlobalPlayerStore((s) => s.pendingTrack)
   const activeCandidate = useGlobalPlayerStore((s) => s.activeCandidate)
-  const playing = useGlobalPlayerStore((s) => s.playing)
+  const storePlaying = useGlobalPlayerStore((s) => s.playing)
   const buffering = useGlobalPlayerStore((s) => s.buffering)
   const loading = useGlobalPlayerStore((s) => s.loading)
   const currentTime = useGlobalPlayerStore((s) => s.currentTime)
@@ -63,19 +66,35 @@ export default function BottomPlayer() {
   const toggleShuffle = useGlobalPlayerStore((s) => s.toggleShuffle)
   const setPlaybackRate = useGlobalPlayerStore((s) => s.setPlaybackRate)
 
+  const zaycev = useZaycevSession()
+  const zaycevView = presentZaycevPlayer({
+    phase: zaycev.phase,
+    title: zaycev.title,
+    artist: zaycev.artist,
+    heard: zaycev.heard,
+  })
   const [menuOpen, setMenuOpen] = useState(false)
   const { open: openFullscreen } = useFullscreenPlayer()
   /** Во время switch показываем запрошенный трек, но не как «уже играет». */
-  const displayTrack = pendingTrack ?? currentTrack
-  const switching = Boolean(pendingTrack)
-  const canControl = Boolean(currentTrack) && !switching
-  const busy = switching || buffering || loading
+  const storeTrack = pendingTrack ?? currentTrack
+  const displayTrack = zaycevView.active && zaycev.track
+    ? { ...zaycev.track, title: zaycevView.title ?? zaycev.track.title, artist: zaycevView.artist ?? zaycev.track.artist }
+    : storeTrack
+  const playing = zaycevView.active ? zaycevView.playing : storePlaying
+  const switching = zaycevView.active ? zaycev.phase === 'starting' : Boolean(pendingTrack)
+  const canControl = zaycevView.active
+    ? zaycevView.canTransport
+    : Boolean(currentTrack) && !switching
+  const busy = switching || (!zaycevView.active && (buffering || loading))
   const launching = busy && !playing
 
-  const sourceLabel = displayTrack
-    ? getSourceDisplayName(displayTrack.sourceId)
-    : null
-  const candidateHint = switching ? null : (activeCandidate?.type ?? null)
+  const progress = zaycevLegacyMedia(zaycevView.active, currentTime, duration)
+  const sourceLabel = zaycevView.active
+    ? zaycevView.sourceLabel
+    : displayTrack
+      ? getSourceDisplayName(displayTrack.sourceId)
+      : null
+  const candidateHint = zaycevView.active || switching ? null : (activeCandidate?.type ?? null)
 
   const coverStyle = displayTrack?.coverUrl
     ? { backgroundImage: `url(${displayTrack.coverUrl})` }
@@ -85,6 +104,18 @@ export default function BottomPlayer() {
 
   const repeatActive = repeatMode !== 'OFF'
   const togglePlay = () => {
+    if (zaycevView.active) {
+      if (zaycevView.playing || zaycev.phase === 'starting') {
+        void zaycev.pause()
+        return
+      }
+      if (zaycev.phase === 'paused') {
+        void zaycev.resume()
+        return
+      }
+      void zaycev.recover()
+      return
+    }
     if (playing) {
       pause()
       return
@@ -125,7 +156,7 @@ export default function BottomPlayer() {
                 </p>
               ) : sourceLabel ? (
                 <p className="player-source-line truncate text-[10px] font-medium uppercase tracking-[0.14em] text-[var(--color-accent)]">
-                  {sourceLabel}
+                  {zaycevView.sourceLabel ? `Источник: ${sourceLabel}` : sourceLabel}
                 </p>
               ) : null}
             </div>
@@ -138,8 +169,11 @@ export default function BottomPlayer() {
                 className="deck-key deck-key-utility player-extra"
                 aria-label="Shuffle"
                 aria-pressed={shuffleMode === 'ON'}
-                disabled={!canControl}
-                onClick={toggleShuffle}
+                disabled={zaycevView.active || !canControl}
+                onClick={() => {
+                  if (zaycevView.active) return
+                  toggleShuffle()
+                }}
               >
                 <ShuffleIcon className="h-4 w-4" />
               </button>
@@ -148,7 +182,13 @@ export default function BottomPlayer() {
                 className="deck-key deck-key-side"
                 aria-label="Предыдущий"
                 disabled={!canControl}
-                onClick={() => void previous()}
+                onClick={() => {
+                  if (useZaycevSession.getState().phase !== 'idle') {
+                    void useZaycevSession.getState().previous()
+                    return
+                  }
+                  void previous()
+                }}
               >
                 <PreviousIcon className="h-4 w-4" />
               </button>
@@ -175,6 +215,10 @@ export default function BottomPlayer() {
                 aria-label="Следующий"
                 disabled={!canControl}
                 onClick={() => {
+                  if (useZaycevSession.getState().phase !== 'idle') {
+                    void useZaycevSession.getState().next()
+                    return
+                  }
                   beginSearchFlowCommand('BottomPlayer.Next')
                   void next()
                 }}
@@ -186,8 +230,11 @@ export default function BottomPlayer() {
                 className="deck-key deck-key-utility player-extra"
                 aria-label={`Repeat: ${repeatMode}`}
                 aria-pressed={repeatActive}
-                disabled={!canControl}
-                onClick={cycleRepeatMode}
+                disabled={zaycevView.active || !canControl}
+                onClick={() => {
+                  if (zaycevView.active) return
+                  cycleRepeatMode()
+                }}
               >
                 <span className="relative">
                   <RepeatIcon className="h-4 w-4" />
@@ -201,10 +248,13 @@ export default function BottomPlayer() {
             </div>
             <div className="player-progress-wide">
               <PlayerProgressBar
-                currentTime={currentTime}
-                duration={duration}
-                disabled={!canControl || duration <= 0}
-                onSeek={seek}
+                currentTime={progress.currentTime}
+                duration={progress.duration}
+                disabled={!progress.seekEnabled || !canControl}
+                onSeek={(time) => {
+                  if (!progress.seekEnabled || zaycevView.active) return
+                  seek(time)
+                }}
               />
             </div>
           </div>
@@ -222,8 +272,13 @@ export default function BottomPlayer() {
               <PlayerVolumeControl
                 volume={volume}
                 muted={muted}
-                onToggleMute={toggleMute}
+                disabled={zaycevView.active}
+                onToggleMute={() => {
+                  if (zaycevView.active) return
+                  toggleMute()
+                }}
                 onVolumeChange={(nextVolume) => {
+                  if (zaycevView.active) return
                   setVolume(nextVolume)
                   if (muted && nextVolume > 0) {
                     setMuted(false)
@@ -237,7 +292,7 @@ export default function BottomPlayer() {
                 className="deck-select"
                 value={playbackRate}
                 aria-label="Скорость воспроизведения"
-                disabled={!canControl}
+                disabled={zaycevView.active || !canControl}
                 onChange={(event) => setPlaybackRate(Number(event.target.value))}
               >
                 {PLAYBACK_RATES.map((rate) => (
@@ -265,7 +320,7 @@ export default function BottomPlayer() {
                 >
                   Очередь ({queueLength})
                 </Link>
-                {alternativeCount >= 2 && shownTrack ? (
+                {alternativeCount >= 2 && shownTrack && !zaycevView.active ? (
                   <button
                     type="button"
                     className="block min-h-11 w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
@@ -286,6 +341,7 @@ export default function BottomPlayer() {
                   type="button"
                   className="block w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
                   onClick={() => {
+                    if (zaycevView.active) return
                     toggleShuffle()
                     setMenuOpen(false)
                   }}
@@ -296,6 +352,7 @@ export default function BottomPlayer() {
                   type="button"
                   className="block w-full px-3 py-2 text-left text-sm text-[var(--color-fg)] hover:bg-[var(--color-surface-hover)]"
                   onClick={() => {
+                    if (zaycevView.active) return
                     cycleRepeatMode()
                     setMenuOpen(false)
                   }}
@@ -318,6 +375,7 @@ export default function BottomPlayer() {
                             : 'bg-[var(--deck-key-fill)] text-[var(--color-fg)]',
                         ].join(' ')}
                         onClick={() => {
+                          if (zaycevView.active) return
                           setPlaybackRate(rate)
                           setMenuOpen(false)
                         }}
@@ -331,8 +389,13 @@ export default function BottomPlayer() {
                   <PlayerVolumeControl
                     volume={volume}
                     muted={muted}
-                    onToggleMute={toggleMute}
+                    disabled={zaycevView.active}
+                    onToggleMute={() => {
+                      if (zaycevView.active) return
+                      toggleMute()
+                    }}
                     onVolumeChange={(nextVolume) => {
+                      if (zaycevView.active) return
                       setVolume(nextVolume)
                       if (muted && nextVolume > 0) {
                         setMuted(false)
@@ -346,14 +409,39 @@ export default function BottomPlayer() {
 
         <div className="player-progress">
           <PlayerProgressBar
-            currentTime={currentTime}
-            duration={duration}
-            disabled={!canControl || duration <= 0}
-            onSeek={seek}
+            currentTime={progress.currentTime}
+            duration={progress.duration}
+            disabled={!progress.seekEnabled || !canControl}
+            onSeek={(time) => {
+              if (!progress.seekEnabled || zaycevView.active) return
+              seek(time)
+            }}
           />
         </div>
 
-        {error && !ownsPlayerError ? (
+        {zaycevView.active && zaycev.message ? (
+          <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="zaycev-player-status">
+            <p className="text-[11px] text-rose-300" role="status">
+              {zaycev.message}
+            </p>
+            {zaycev.action ? (
+              <button
+                type="button"
+                className="min-h-8 rounded border border-[var(--deck-key-border)] px-2 text-[11px]"
+                data-testid="zaycev-player-action"
+                onClick={() => void zaycev.recover()}
+              >
+                {zaycev.action === 'open-capture'
+                  ? 'Открыть захват'
+                  : zaycev.action === 'login'
+                    ? 'Повторить после входа'
+                    : 'Повторить'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {error && !ownsPlayerError && !zaycevView.active ? (
           <p className="mt-1 truncate text-[11px] text-rose-400" role="alert">
             {error}
           </p>
