@@ -69,9 +69,21 @@ function isFeatureEnabled(config: AppConfig, env: NodeJS.ProcessEnv = process.en
   return isAudioBridgeEnabled(config.nodeEnv, env)
 }
 
-function bridgeOriginAllowed(
+function isPrivateLanIpv4(host: string): boolean {
+  const parts = host.split('.').map((item) => Number(item))
+  if (parts.length !== 4 || parts.some((item) => !Number.isInteger(item) || item < 0 || item > 255)) {
+    return false
+  }
+  const [a, b] = parts
+  if (a === 10) return true
+  if (a === 192 && b === 168) return true
+  return a === 172 && b >= 16 && b <= 31
+}
+
+export function bridgeOriginAllowed(
   origin: string | string[] | undefined,
   allowed: readonly string[],
+  nodeEnv: string,
 ): boolean {
   const value = Array.isArray(origin) ? origin[0] : origin
   if (!value) {
@@ -94,7 +106,15 @@ function bridgeOriginAllowed(
     return false
   }
   const host = url.hostname.toLowerCase()
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
+    return true
+  }
+  return (
+    nodeEnv !== 'production' &&
+    url.protocol === 'https:' &&
+    url.port === '5173' &&
+    isPrivateLanIpv4(host)
+  )
 }
 
 function nowIso(): string {
@@ -264,7 +284,7 @@ export function attachAudioBridge(
       return
     }
 
-    if (!bridgeOriginAllowed(req.headers.origin, context.config.allowedOrigins)) {
+    if (!bridgeOriginAllowed(req.headers.origin, context.config.allowedOrigins, context.config.nodeEnv)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       socket.destroy()
       return

@@ -81,7 +81,14 @@ function isAbortError(error: unknown): boolean {
 async function readLimitedBody(
   response: Response,
   maxBytes: number,
-): Promise<{ ok: true; body: Buffer } | { ok: false; error: 'UPSTREAM_TOO_LARGE' | 'UPSTREAM_NETWORK' }> {
+  deadline: number,
+): Promise<
+  { ok: true; body: Buffer } | { ok: false; error: 'UPSTREAM_TOO_LARGE' | 'UPSTREAM_NETWORK' | 'UPSTREAM_TIMEOUT' }
+> {
+  if (Date.now() >= deadline) {
+    await response.body?.cancel().catch(() => undefined)
+    return { ok: false, error: 'UPSTREAM_TIMEOUT' }
+  }
   const declared = response.headers.get('content-length')
   if (declared !== null) {
     const size = Number(declared)
@@ -98,6 +105,10 @@ async function readLimitedBody(
   let total = 0
   try {
     for (;;) {
+      if (Date.now() >= deadline) {
+        await reader.cancel().catch(() => undefined)
+        return { ok: false, error: 'UPSTREAM_TIMEOUT' }
+      }
       const step = await reader.read()
       if (step.done) {
         break
@@ -115,13 +126,28 @@ async function readLimitedBody(
   return { ok: true, body: Buffer.concat(chunks) }
 }
 
+function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const fail = () => {
+      const error = new Error('timeout')
+      error.name = 'TimeoutError'
+      reject(error)
+    }
+    if (signal.aborted) {
+      fail()
+      return
+    }
+    signal.addEventListener('abort', fail, { once: true })
+  })
+}
+
 async function fetchZaycevPage(
   start: URL,
   context: ZaycevDevFetchContext,
+  deadline: number,
 ): Promise<{ ok: true; response: Response } | { ok: false; error: string }> {
   const resolveHost = context.resolveHost ?? resolveHostAddresses
   const upstream = context.upstream ?? ((url, init) => fetch(url, init))
-  const timeoutMs = context.timeoutMs ?? FETCH_TIMEOUT_MS
   let current = start
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const validated = await validateZaycevHtmlTarget(current.toString(), resolveHost)
@@ -129,8 +155,12 @@ async function fetchZaycevPage(
       return validated
     }
     current = validated.url
+    const left = deadline - Date.now()
+    if (left <= 0) {
+      return { ok: false, error: 'UPSTREAM_TIMEOUT' }
+    }
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer = setTimeout(() => controller.abort(), left)
     let response: Response
     try {
       response = await Promise.race([
@@ -144,13 +174,7 @@ async function fetchZaycevPage(
           redirect: 'manual',
           signal: controller.signal,
         }),
-        new Promise<Response>((_resolve, reject) => {
-          controller.signal.addEventListener('abort', () => {
-            const error = new Error('timeout')
-            error.name = 'TimeoutError'
-            reject(error)
-          })
-        }),
+        rejectOnAbort(controller.signal),
       ])
     } catch (error) {
       if (isAbortError(error)) {
@@ -239,13 +263,18 @@ export async function handleZaycevDevHtmlFetch(
     return
   }
 
-  const fetched = await fetchZaycevPage(validated.url, context)
+  const deadline = Date.now() + (context.timeoutMs ?? FETCH_TIMEOUT_MS)
+  const fetched = await fetchZaycevPage(validated.url, context, deadline)
   if (!fetched.ok) {
     sendJson(res, proxyStatus(fetched.error), { error: fetched.error })
     return
   }
 
-  const limited = await readLimitedBody(fetched.response, context.maxBytes ?? MAX_HTML_BYTES)
+  const limited = await readLimitedBody(
+    fetched.response,
+    context.maxBytes ?? MAX_HTML_BYTES,
+    deadline,
+  )
   if (!limited.ok) {
     sendJson(res, proxyStatus(limited.error), { error: limited.error })
     return

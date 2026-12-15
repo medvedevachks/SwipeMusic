@@ -24,6 +24,12 @@ test('stand stays on loopback and rejects bad or production access', async () =>
     assert.equal(address.address, '127.0.0.1')
     const anon = await fetch(`http://127.0.0.1:${address.port}/api/state`)
     assert.equal(anon.status, 401)
+    const capture = await fetch(`http://127.0.0.1:${address.port}/capture`)
+    assert.equal(capture.status, 200)
+    const html = await capture.text()
+    assert.match(html, /Разрешить звук этой вкладки/)
+    assert.equal(html.includes('__BRIDGE_TOKEN_JSON__'), false)
+    assert.equal(html.includes('__SIGNAL_JSON__'), false)
   } finally {
     await new Promise((resolve) => open.server.close(resolve))
   }
@@ -44,6 +50,8 @@ test('stand stays on loopback and rejects bad or production access', async () =>
     assert.equal(response.status, 403)
     const body = await response.json()
     assert.equal(body.error, 'DEV_ONLY')
+    const capture = await fetch(`http://127.0.0.1:${lockedAddress.port}/capture`)
+    assert.equal(capture.status, 403)
   } finally {
     if (previous === undefined) delete process.env.NODE_ENV
     else process.env.NODE_ENV = previous

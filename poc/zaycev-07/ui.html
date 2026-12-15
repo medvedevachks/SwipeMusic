@@ -13,7 +13,7 @@
 </head>
 <body>
   <h1>Zaycev DEV-стенд</h1>
-  <p class="note">Один Chrome на zaycev.net. Это не плеер Swipe Music. Звук Zaycev в WebRTC не передаётся.</p>
+  <p class="note">Один Chrome на zaycev.net. Звук уходит на iPhone только после ручного разрешения Chrome на захват вкладки.</p>
   <p>
     <input id="query" value="Крылья" />
     <button id="search" type="button">Найти</button>
@@ -22,12 +22,13 @@
     <button id="previous" type="button">Назад</button>
     <button id="seek" type="button">Перемотать</button>
     <button id="state" type="button">Обновить</button>
+    <button id="capture" type="button">Открыть захват в Chrome бота</button>
   </p>
   <ul id="hits"></ul>
   <h2>Состояние сайта</h2>
   <pre id="out">нет данных</pre>
   <h2>WebRTC</h2>
-  <p class="note">Транспорт ниже — только тестовый тон. Кнопка не подключает музыку Zaycev.</p>
+  <p class="note">Кнопка «Открыть захват» поднимает страницу в том же Chrome, где Zaycev. Там нужно вручную включить «Поделиться звуком вкладки». Потом на iPhone — Connect в DEV Audio Bridge.</p>
   <button id="tone" type="button">Контракт тестового тона</button>
   <pre id="tone-out"></pre>
   <script>
@@ -68,6 +69,7 @@
     document.querySelector('#previous').addEventListener('click', () => command({ op: 'previous' }))
     document.querySelector('#seek').addEventListener('click', () => command({ op: 'seek', ratio: 0.45 }))
     document.querySelector('#state').addEventListener('click', () => command({ op: 'state' }))
+    document.querySelector('#capture').addEventListener('click', () => command({ op: 'open-capture' }))
     document.querySelector('#tone').addEventListener('click', async () => {
       const json = await command({ op: 'webrtc' })
       document.querySelector('#tone-out').textContent = JSON.stringify(json, null, 2)

@@ -23,6 +23,12 @@ export default function DevAudioBridge() {
   const [error, setError] = useState<string | null>(null)
   const [remoteLive, setRemoteLive] = useState(false)
   const [codecHint, setCodecHint] = useState<string>('—')
+  const [query, setQuery] = useState('Крылья')
+  const [botBusy, setBotBusy] = useState<string | null>(null)
+  const [botView, setBotView] = useState<{ playing?: boolean; playerInfo?: string | null } | null>(null)
+  const [hits, setHits] = useState<
+    Array<{ title: string; artist: string; externalId: string; pageUrl: string }>
+  >([])
 
   const wsRef = useRef<WebSocket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
@@ -185,12 +191,41 @@ export default function DevAudioBridge() {
     }
   }, [cleanupPeer, disconnect, ensurePeer, send])
 
-  const control = useCallback(
-    (action: 'play' | 'pause' | 'stop') => {
-      send({ type: 'control', action })
-    },
-    [send],
-  )
+  const runBot = useCallback(async (op: string, extra?: Record<string, unknown>) => {
+    setBotBusy(op)
+    setError(null)
+    try {
+      const res = await fetch('/api/dev/zaycev-stand/command', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op, ...extra }),
+      })
+      const json = (await res.json()) as {
+        ok?: boolean
+        error?: string
+        after?: { playing?: boolean; playerInfo?: string | null }
+        playbackAfter?: boolean
+        playerInfoAfter?: string | null
+        hits?: Array<{ title: string; artist: string; externalId: string; pageUrl: string }>
+      }
+      if (json.after) {
+        setBotView(json.after)
+      } else if (json.playerInfoAfter !== undefined) {
+        setBotView({ playing: json.playbackAfter === true, playerInfo: json.playerInfoAfter })
+      }
+      if (Array.isArray(json.hits)) {
+        setHits(json.hits)
+      }
+      if (!res.ok || json.ok === false) {
+        setError(json.error ?? `bot ${res.status}`)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'bot failed')
+    } finally {
+      setBotBusy(null)
+    }
+  }, [])
 
   useEffect(() => () => disconnect(), [disconnect])
 
@@ -217,9 +252,14 @@ export default function DevAudioBridge() {
         </Link>
       </div>
       <p className="text-sm text-[var(--color-muted)]">
-        PoC: Playwright Chrome → Web Audio capture → WebRTC Opus → этот браузер. Без Zaycev /
-        Yandex.
+        Слушайте здесь звук вкладки Chrome после ручного «Поделиться звуком вкладки». Кнопки
+        песни ходят в Browser Bot. Строка состояния появляется только из ответа браузера.
       </p>
+      <ol className="list-decimal pl-5 text-sm text-[var(--color-muted)]">
+        <li>На компьютере откройте стенд и «Открыть захват в Chrome бота».</li>
+        <li>В окне Chrome включите звук вкладки руками. Флаги разрешения не используются.</li>
+        <li>На этом устройстве нажмите Connect. Для своего тона выберите вкладку захвата, для песни — вкладку Zaycev.</li>
+      </ol>
 
       <audio ref={audioRef} autoPlay playsInline controls className="w-full" />
 
@@ -247,34 +287,63 @@ export default function DevAudioBridge() {
         <button
           type="button"
           className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm"
-          onClick={() => control('play')}
-          disabled={phase === 'idle'}
-        >
-          Play
-        </button>
-        <button
-          type="button"
-          className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm"
-          onClick={() => control('pause')}
-          disabled={phase === 'idle'}
-        >
-          Pause
-        </button>
-        <button
-          type="button"
-          className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm"
-          onClick={() => control('stop')}
-          disabled={phase === 'idle'}
-        >
-          Stop
-        </button>
-        <button
-          type="button"
-          className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm"
           onClick={disconnect}
         >
           Disconnect
         </button>
+      </div>
+
+      <div className="flex flex-col gap-2 text-sm">
+        <div>
+          Браузер:{' '}
+          {botView
+            ? `${botView.playing ? 'играет' : 'пауза'} — ${botView.playerInfo ?? 'без названия'}`
+            : 'подтверждения ещё нет'}
+        </div>
+        {botBusy ? <div>Ждём ответ браузера: {botBusy}</div> : null}
+        <div className="flex gap-2">
+          <input
+            className="min-w-0 flex-1 rounded-md border border-[var(--color-border)] px-2 py-1"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <button
+            type="button"
+            className="rounded-md border border-[var(--color-border)] px-3 py-1"
+            onClick={() => void runBot('search', { query })}
+            disabled={botBusy !== null}
+          >
+            Найти
+          </button>
+        </div>
+        <ul className="flex flex-col gap-1">
+          {hits.map((hit) => (
+            <li key={hit.externalId}>
+              <button
+                type="button"
+                className="text-left underline"
+                onClick={() => void runBot('play', { hit })}
+                disabled={botBusy !== null}
+              >
+                {hit.artist} — {hit.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border px-3 py-1" disabled={botBusy !== null} onClick={() => void runBot('pause')}>
+            Пауза
+          </button>
+          <button type="button" className="rounded-md border px-3 py-1" disabled={botBusy !== null} onClick={() => void runBot('next')}>
+            Дальше
+          </button>
+          <button type="button" className="rounded-md border px-3 py-1" disabled={botBusy !== null} onClick={() => void runBot('previous')}>
+            Назад
+          </button>
+          <button type="button" className="rounded-md border px-3 py-1" disabled={botBusy !== null} onClick={() => void runBot('open-capture')}>
+            Окно захвата
+          </button>
+        </div>
       </div>
     </div>
   )

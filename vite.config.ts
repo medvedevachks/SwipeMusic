@@ -144,7 +144,17 @@ export default defineConfig(({ mode }) => ({
         changeOrigin: true,
       },
       ...(mode === 'lan'
-        ? {}
+        ? {
+            '/api/dev/audio-bridge': {
+              target: 'http://127.0.0.1:8787',
+              changeOrigin: true,
+              ws: true,
+            },
+            '/api/dev/zaycev-stand': {
+              target: 'http://127.0.0.1:8787',
+              changeOrigin: true,
+            },
+          }
         : {
             '/api/dev': {
               target: 'http://127.0.0.1:8787',

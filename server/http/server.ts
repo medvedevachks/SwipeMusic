@@ -26,6 +26,7 @@ import { handleHealth, handleYandexFetchProxy, handleYandexOauthProxy } from './
 import type { HostResolver } from './yandexFetchPolicy.ts'
 import type { YandexUpstream } from '../providers/yandexSession.ts'
 import { handleZaycevDevHtmlFetch } from './zaycevDevFetch.ts'
+import { handleZaycevStandProxy } from './zaycevStandProxy.ts'
 
 export type AuthServerOptions = YandexRouteContext & {
   mail: MailSender
@@ -95,6 +96,12 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
         ? handleZaycevDevHtmlFetch(req, res, {
             nodeEnv: options.config.nodeEnv,
           })
+        : pathname === '/api/dev/zaycev-stand/command'
+          ? handleZaycevStandProxy(req, res, {
+              nodeEnv: options.config.nodeEnv,
+              db: options.db,
+              config: options.config,
+            })
       : pathname.startsWith('/api/yandex-oauth')
         ? handleYandexOauthProxy(req, res, options)
         : pathname === '/api/yandex-fetch'

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { playerMatchesHit } from './playTarget.mjs'
+import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const PROFILE = join(ROOT, '.chrome-profile')
 const ARTIFACTS = join(ROOT, 'artifacts')
@@ -337,6 +338,33 @@ export class ZaycevBrowser {
       audioContext: typeof AudioContext === 'function',
     }))
     return dom
+  }
+
+  async openCapture(raw) {
+    const target = capturePageUrl(raw)
+    if (!target) {
+      return { ok: false, error: 'INVALID_CAPTURE_URL' }
+    }
+    if (!this.context) {
+      await this.start()
+    }
+    const context = this.context
+    if (!context) {
+      return { ok: false, error: 'BROWSER_OFFLINE' }
+    }
+    const existing = context.pages().find((page) => {
+      try {
+        return new URL(page.url()).pathname === '/capture'
+      } catch {
+        return false
+      }
+    })
+    const capture = existing ?? (await context.newPage())
+    if (!existing || capture.url() !== target) {
+      await capture.goto(target, { waitUntil: 'domcontentloaded', timeout: 15000 })
+    }
+    await capture.bringToFront()
+    return { ok: true, href: capture.url() }
   }
 
   async pause() {

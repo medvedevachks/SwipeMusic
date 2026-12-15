@@ -9,6 +9,7 @@ import { webrtcToneContract, zaycevCaptureVerdict } from './verdict.mjs'
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const TOKEN_PATH = join(ROOT, '.dev-token')
 const UI_PATH = join(ROOT, 'ui.html')
+const CAPTURE_PATH = join(ROOT, 'capture.html')
 export const STAND_HOST = '127.0.0.1'
 
 function loadToken() {
@@ -17,6 +18,10 @@ function loadToken() {
   const token = randomBytes(24).toString('hex')
   writeFileSync(TOKEN_PATH, token, { encoding: 'utf8' })
   return token
+}
+
+function embedJs(value) {
+  return JSON.stringify(value).replaceAll('<', '\\u003c')
 }
 
 function send(res, status, body) {
@@ -60,6 +65,30 @@ export function createStandServer(bot) {
       res.end(html)
       return
     }
+    if (req.method === 'GET' && url.pathname === '/capture') {
+      const auth = authorizeDevRequest({
+        nodeEnv: process.env.NODE_ENV,
+        remoteAddress: remote,
+        authorization: `Bearer ${token}`,
+        token,
+      })
+      if (!auth.ok && auth.error !== 'UNAUTHORIZED') {
+        send(res, auth.status, auth)
+        return
+      }
+      const authHttp = (process.env.SWIPE_AUTH_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+      const signal = authHttp.replace(/^http/, 'ws') + '/api/dev/audio-bridge/ws'
+      const bridgeToken = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+      const html = readFileSync(CAPTURE_PATH, 'utf8')
+        .replaceAll('__SIGNAL_JSON__', embedJs(signal))
+        .replaceAll('__BRIDGE_TOKEN_JSON__', embedJs(bridgeToken))
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      })
+      res.end(html)
+      return
+    }
     const auth = authorizeDevRequest({
       nodeEnv: process.env.NODE_ENV,
       remoteAddress: remote,
@@ -77,7 +106,7 @@ export function createStandServer(bot) {
       }
       if (req.method === 'POST' && url.pathname === '/api/command') {
         const body = await readJson(req)
-        const result = await dispatch(bot, body)
+        const result = await dispatch(bot, body, capturePageForStand())
         send(res, result.ok === false ? 422 : 200, result)
         return
       }
@@ -93,7 +122,12 @@ export function createStandServer(bot) {
   return { server, token, bot }
 }
 
-async function dispatch(bot, body) {
+function capturePageForStand() {
+  const port = Number(process.env.ZAYCEV_STAND_PORT ?? 8797)
+  return `http://127.0.0.1:${port}/capture`
+}
+
+async function dispatch(bot, body, captureUrl) {
   switch (body.op) {
     case 'start':
       return { ok: true, ...(await bot.start()) }
@@ -109,6 +143,8 @@ async function dispatch(bot, body) {
       return bot.next()
     case 'previous':
       return bot.previous()
+    case 'open-capture':
+      return bot.openCapture(captureUrl)
     case 'seek':
       return bot.seek(Number(body.ratio ?? 0.45))
     case 'state':

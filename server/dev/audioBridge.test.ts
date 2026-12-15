@@ -9,7 +9,7 @@ import { loadConfig } from '../config/env.ts'
 import { openDatabase } from '../db/database.ts'
 import { listenAuthServer } from '../http/server.ts'
 import type { MailSender } from '../mail/MailSender.ts'
-import { isAudioBridgeEnabled } from './audioBridge.ts'
+import { bridgeOriginAllowed, isAudioBridgeEnabled } from './audioBridge.ts'
 
 const BRIDGE_SECRET = 'zaycev-07-bridge-secret'
 process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN = BRIDGE_SECRET
@@ -108,6 +108,13 @@ test('audio-bridge status requires auth', async () => {
   } finally {
     await closeServer(ctx)
   }
+})
+
+test('development LAN viewer origin is https on a private address only', () => {
+  assert.equal(bridgeOriginAllowed('https://192.168.1.20:5173', [], 'development'), true)
+  assert.equal(bridgeOriginAllowed('http://192.168.1.20:5173', [], 'development'), false)
+  assert.equal(bridgeOriginAllowed('https://8.8.8.8:5173', [], 'development'), false)
+  assert.equal(bridgeOriginAllowed('https://192.168.1.20:5173', [], 'production'), false)
 })
 
 test('audio bridge stays closed in production even with a flag and secret', () => {

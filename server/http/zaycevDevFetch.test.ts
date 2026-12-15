@@ -246,3 +246,46 @@ test('handleZaycevDevHtmlFetch aborts a slow upstream', async () => {
   assert.equal(res.statusCode, 504)
   assert.match(res.body, /UPSTREAM_TIMEOUT/)
 })
+
+test('handleZaycevDevHtmlFetch uses one deadline for the whole redirect chain', async () => {
+  const res = mockResponse()
+  let hops = 0
+  await handleZaycevDevHtmlFetch(
+    {
+      method: 'GET',
+      url: '/api/dev/zaycev-html?url=' + encodeURIComponent('https://zaycev.net/start'),
+      socket: { remoteAddress: '127.0.0.1' },
+    } as IncomingMessage,
+    res,
+    {
+      nodeEnv: 'development',
+      timeoutMs: 90,
+      resolveHost: async () => ['176.58.34.241'],
+      upstream: (_url, init) =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            hops += 1
+            if (hops === 1) {
+              resolve(
+                new Response(null, {
+                  status: 302,
+                  headers: { location: 'https://zaycev.net/next' },
+                }),
+              )
+              return
+            }
+            resolve(new Response('<html>late</html>', { status: 200 }))
+          }, 60)
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer)
+            const error = new Error('timeout')
+            error.name = 'TimeoutError'
+            reject(error)
+          })
+        }),
+    },
+  )
+  assert.equal(res.statusCode, 504)
+  assert.match(res.body, /UPSTREAM_TIMEOUT/)
+  assert.equal(hops, 1)
+})
