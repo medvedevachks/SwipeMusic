@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import {
   mapZaycevSearchHitsToTracks,
@@ -60,22 +58,34 @@ test('openZaycevTrackInSite opens official page without inventing embed', () => 
   assert.deepEqual(calls, ['https://zaycev.net/pages/247742/24774258.shtml'])
 })
 
-test('live search fixture from PoC parses when present', () => {
-  const path = join(
-    dirname(fileURLToPath(import.meta.url)),
-    '../../../../poc/zaycev-04/artifacts/search.html',
+const liveSearchHtml = `
+<article class="sc-4szvkc-1 kGkqEz"><a href="/pages/247742/24774258.shtml" title="Rozhden - Крылья" class="sc-1vuj2t8-0 eNmyRn" data-qa="track-link"><span>Крылья</span></a><a href="/artist/490439.shtml" title="Rozhden " class="sc-1vuj2t8-0 eNmyRn" data-qa="artist-link"><span>Rozhden</span></a></article></div><div class="sc-1gnqile-1 hlzTPx"><time class="sc-1nm6ylw-0 SaGjF track-duration" data-qa="track-duration">03:48</time></div>
+<meta content="https://cdnimg.zaycev.net/commonImage/album/track/44415/square100.webp" itemProp="thumbnailUrl"/>
+<article class="sc-4szvkc-1 kGkqEz"><a data-qa="track-link" href="/pages/245116/24511687.shtml" title="Макс Корж - Мотылёк"><span>Мотылёк</span></a><a data-qa="artist-link" href="/artist/149135.shtml" title="Макс Корж "><span>Макс Корж</span></a></article>
+<time data-qa="track-duration">03:58</time>
+`
+
+test('real zaycev search markup yields Rozhden and Макс Корж', () => {
+  const hits = parseZaycevSearchHits(liveSearchHtml)
+  assert.ok(hits.length >= 2, 'known public tracks must not parse as zero hits')
+  assert.equal(hits[0]?.externalId, '247742/24774258')
+  assert.equal(hits[0]?.title, 'Крылья')
+  assert.equal(hits[0]?.artist, 'Rozhden')
+  assert.equal(hits[0]?.durationMs, (3 * 60 + 48) * 1000)
+  assert.match(hits[0]?.coverUrl ?? '', /cdnimg\.zaycev\.net/)
+  const korzh = hits.find((hit) => hit.externalId === '245116/24511687')
+  assert.equal(korzh?.title, 'Мотылёк')
+  assert.equal(korzh?.artist, 'Макс Корж')
+  assert.equal(korzh?.artistExternalId, '149135')
+  const tracks = mapZaycevSearchHitsToTracks(hits)
+  assert.ok(tracks.every((track) => track.sourceId === 'zaycev'))
+})
+
+test('lan vite proxies zaycev search html instead of the app shell', () => {
+  const config = readFileSync(
+    new URL('../../../../vite.config.ts', import.meta.url),
+    'utf8',
   )
-  let html = ''
-  try {
-    html = readFileSync(path, 'utf8')
-  } catch {
-    return
-  }
-  if (!html.includes('data-qa="track-link"')) {
-    return
-  }
-  const hits = parseZaycevSearchHits(html)
-  assert.ok(hits.length >= 1)
-  assert.ok(hits.every((hit) => /^\d+\/\d+$/.test(hit.externalId)))
-  assert.ok(hits.every((hit) => hit.title.length > 0 && hit.artist.length > 0))
+  const lan = config.slice(config.indexOf("mode === 'lan'"))
+  assert.match(lan, /'\/api\/dev\/zaycev-html'/)
 })

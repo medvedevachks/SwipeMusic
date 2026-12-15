@@ -18,49 +18,78 @@ export type ParsedZaycevSearchHit = {
   pagePath: string
 }
 
+type HtmlAnchor = {
+  attrs: Record<string, string>
+  text: string
+  index: number
+  end: number
+}
+
+function readAnchors(html: string): HtmlAnchor[] {
+  const anchors: HtmlAnchor[] = []
+  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const attrs: Record<string, string> = {}
+    for (const attr of match[1]!.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      attrs[attr[1]!.toLowerCase()] = decodeHtml(attr[2] ?? attr[3] ?? '')
+    }
+    const text = decodeHtml(match[2]!.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim()
+    const index = match.index ?? 0
+    anchors.push({ attrs, text, index, end: index + match[0].length })
+  }
+  return anchors
+}
+
+function coverFrom(chunk: string): string | null {
+  return (
+    chunk.match(/<img[^>]+src="(https:\/\/cdnimg\.zaycev\.net\/[^"]+)"/i)?.[1] ??
+    chunk.match(/content="(https:\/\/cdnimg\.zaycev\.net\/[^"]+)"[^>]*itemProp="thumbnailUrl"/i)?.[1] ??
+    chunk.match(/itemProp="thumbnailUrl"[^>]*content="(https:\/\/cdnimg\.zaycev\.net\/[^"]+)"/i)?.[1] ??
+    chunk.match(/srcSet="(https:\/\/cdnimg\.zaycev\.net\/[^"\s]+)"/i)?.[1] ??
+    null
+  )
+}
+
 /**
- * Публичная SSR-разметка поиска zaycev.net:
- * data-qa="track-link" / artist-link / track-duration + img в карточке.
+ * Публичная выдача zaycev.net. Порядок атрибутов у ссылки не фиксирован:
+ * data-qa может стоять и до, и после href.
  */
 export function parseZaycevSearchHits(html: string): ParsedZaycevSearchHit[] {
   const hits: ParsedZaycevSearchHit[] = []
   const seen = new Set<string>()
-  const linkRe =
-    /href="(\/pages\/\d+\/\d+\.shtml)"[^>]*data-qa="track-link"[^>]*>\s*<span>([^<]*)<\/span>\s*<\/a>\s*<a href="(\/artist\/\d+\.shtml)"[^>]*data-qa="artist-link"[^>]*>\s*<span>([^<]*)<\/span>\s*<\/a>/gi
+  const anchors = readAnchors(html)
 
-  for (const match of html.matchAll(linkRe)) {
-    const pagePath = match[1]!
+  for (let index = 0; index < anchors.length; index += 1) {
+    const link = anchors[index]!
+    if (link.attrs['data-qa'] !== 'track-link') {
+      continue
+    }
+    const pagePath = link.attrs.href ?? ''
     const externalId = parseZaycevExternalIdFromPath(pagePath)
     if (!externalId || seen.has(externalId)) {
       continue
     }
-    const title = decodeHtml(match[2]!).trim()
-    const artist = decodeHtml(match[4]!).trim()
-    if (!title || !artist) {
+    const artist = anchors.slice(index + 1).find((candidate) => {
+      return candidate.index - link.end < 800 && candidate.attrs['data-qa'] === 'artist-link'
+    })
+    const title = link.text
+    const artistName = artist?.text ?? ''
+    if (!title || !artistName) {
       continue
     }
     seen.add(externalId)
-
-    const windowStart = Math.max(0, (match.index ?? 0) - 900)
-    const windowHtml = html.slice(windowStart, (match.index ?? 0) + match[0].length + 400)
+    const after = html.slice(link.end, link.end + 700)
+    const before = html.slice(Math.max(0, link.index - 250), link.index)
     const duration =
-      windowHtml.match(
-        /data-qa="track-duration"[^>]*>\s*(\d{1,2}:\d{2})\s*</i,
-      )?.[1] ?? null
-    const coverRaw =
-      windowHtml.match(
-        /<img[^>]+src="(https:\/\/cdnimg\.zaycev\.net\/[^"]+)"/i,
-      )?.[1] ??
-      windowHtml.match(/srcSet="(https:\/\/cdnimg\.zaycev\.net\/[^"\s]+)"/i)?.[1] ??
+      after.match(/data-qa="track-duration"[^>]*>\s*(\d{1,2}:\d{2})/i)?.[1] ??
+      before.match(/data-qa="track-duration"[^>]*>\s*(\d{1,2}:\d{2})/i)?.[1] ??
       null
-
     hits.push({
       externalId,
       title,
-      artist,
-      artistExternalId: parseArtistExternalId(match[3]!) ?? undefined,
+      artist: artistName,
+      artistExternalId: parseArtistExternalId(artist?.attrs.href ?? '') ?? undefined,
       durationMs: parseDurationToMs(duration),
-      coverUrl: absoluteZaycevAssetUrl(coverRaw) ?? undefined,
+      coverUrl: absoluteZaycevAssetUrl(coverFrom(after) ?? coverFrom(before)) ?? undefined,
       pagePath,
     })
   }
@@ -74,24 +103,22 @@ export type ParsedZaycevArtist = {
   pagePath: string
 }
 
-/** Исполнители из той же SSR-выдачи, без выдуманных карточек. */
+/** Исполнители из той же выдачи, без выдуманных карточек. */
 export function parseZaycevSearchArtists(html: string): ParsedZaycevArtist[] {
   const artists: ParsedZaycevArtist[] = []
   const seen = new Set<string>()
-  const artistRe =
-    /href="(\/artist\/(\d+)\.shtml)"[^>]*data-qa="artist-link"[^>]*>\s*(?:<span>)?([^<]+)/gi
-  for (const match of html.matchAll(artistRe)) {
-    const externalId = match[2]!
-    const name = decodeHtml(match[3] ?? '').trim()
+  for (const link of readAnchors(html)) {
+    if (link.attrs['data-qa'] !== 'artist-link') {
+      continue
+    }
+    const pagePath = link.attrs.href ?? ''
+    const externalId = parseArtistExternalId(pagePath)
+    const name = link.text
     if (!externalId || !name || seen.has(externalId)) {
       continue
     }
     seen.add(externalId)
-    artists.push({
-      externalId,
-      name,
-      pagePath: match[1]!,
-    })
+    artists.push({ externalId, name, pagePath })
   }
   return artists
 }
