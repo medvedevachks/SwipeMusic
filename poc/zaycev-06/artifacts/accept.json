@@ -1,0 +1,297 @@
+{
+  "failed": false,
+  "steps": [
+    {
+      "name": "auth",
+      "ok": true,
+      "status": 401
+    },
+    {
+      "name": "start",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "already": false,
+        "href": "https://zaycev.net/",
+        "title": "Музыкальный портал ZAYCEV.NET: Слушай музыку бесплатно онлайн и скачивай в MP3"
+      }
+    },
+    {
+      "name": "search",
+      "ok": true,
+      "count": 10,
+      "picked": {
+        "externalId": "247742/24774258",
+        "title": "Крылья",
+        "artist": "Rozhden",
+        "pagePath": "/pages/247742/24774258.shtml",
+        "pageUrl": "https://zaycev.net/pages/247742/24774258.shtml",
+        "durationLabel": "03:48",
+        "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/track/44415/square100.webp"
+      },
+      "sample": [
+        {
+          "externalId": "247742/24774258",
+          "title": "Крылья",
+          "artist": "Rozhden",
+          "pagePath": "/pages/247742/24774258.shtml",
+          "pageUrl": "https://zaycev.net/pages/247742/24774258.shtml",
+          "durationLabel": "03:48",
+          "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/track/44415/square100.webp"
+        },
+        {
+          "externalId": "250455/25045596",
+          "title": "крылья",
+          "artist": "greyrock",
+          "pagePath": "/pages/250455/25045596.shtml",
+          "pageUrl": "https://zaycev.net/pages/250455/25045596.shtml",
+          "durationLabel": "01:53",
+          "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/411911/482_square100.webp"
+        },
+        {
+          "externalId": "248319/24831992",
+          "title": "Крылья",
+          "artist": "Волк",
+          "pagePath": "/pages/248319/24831992.shtml",
+          "pageUrl": "https://zaycev.net/pages/248319/24831992.shtml",
+          "durationLabel": "03:21",
+          "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/track/83340/square100.webp"
+        },
+        {
+          "externalId": "250551/25055179",
+          "title": "Крылья",
+          "artist": "ZABROVSKAYA",
+          "pagePath": "/pages/250551/25055179.shtml",
+          "pageUrl": "https://zaycev.net/pages/250551/25055179.shtml",
+          "durationLabel": "04:11",
+          "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/423176/348_square100.webp"
+        },
+        {
+          "externalId": "251495/25149525",
+          "title": "Крылья",
+          "artist": "TENERVA",
+          "pagePath": "/pages/251495/25149525.shtml",
+          "pageUrl": "https://zaycev.net/pages/251495/25149525.shtml",
+          "durationLabel": "03:07",
+          "coverUrl": "https://cdnimg.zaycev.net/commonImage/album/528976/714_square100.webp"
+        }
+      ]
+    },
+    {
+      "name": "open",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "href": "https://zaycev.net/pages/247742/24774258.shtml",
+        "title": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно"
+      }
+    },
+    {
+      "name": "play",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "advanced": true,
+        "before": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "",
+          "playing": false,
+          "hasNext": false,
+          "hasPrevious": false,
+          "progressTrack": 0,
+          "progressFill": 0,
+          "seekLeft": null,
+          "seekTop": null,
+          "seekWidth": 0,
+          "seekHeight": 0,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": true,
+          "observedAt": "2026-12-15T11:18:26.962Z"
+        },
+        "after": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "На паузу",
+          "playerInfo": "Крылья Rozhden",
+          "playing": true,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 11.350000381469727,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": false,
+          "observedAt": "2026-12-15T11:18:30.543Z"
+        },
+        "href": "https://zaycev.net/pages/247742/24774258.shtml"
+      }
+    },
+    {
+      "name": "pause",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "stable": true,
+        "before": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "На паузу",
+          "playerInfo": "Крылья Rozhden",
+          "playing": true,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 11.350000381469727,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": false,
+          "observedAt": "2026-12-15T11:18:30.763Z"
+        },
+        "after": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "Крылья Rozhden",
+          "playing": false,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 11.350000381469727,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": true,
+          "observedAt": "2026-12-15T11:18:32.751Z"
+        }
+      }
+    },
+    {
+      "name": "seek",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "delta": 568.250036239624,
+        "before": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "Крылья Rozhden",
+          "playing": false,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 11.350000381469727,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": true,
+          "observedAt": "2026-12-15T11:18:32.926Z"
+        },
+        "after": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "Крылья Rozhden",
+          "playing": false,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 579.6000366210938,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": true,
+          "observedAt": "2026-12-15T11:18:33.753Z"
+        }
+      }
+    },
+    {
+      "name": "next",
+      "ok": true,
+      "status": 200,
+      "body": {
+        "ok": true,
+        "action": "next",
+        "before": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "Крылья Rozhden",
+          "playing": false,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 579.6000366210938,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": true,
+          "observedAt": "2026-12-15T11:18:33.941Z"
+        },
+        "after": {
+          "connected": true,
+          "href": "https://zaycev.net/pages/247742/24774258.shtml",
+          "documentTitle": "Крылья - Rozhden слушать онлайн и скачать песню бесплатно",
+          "heading": "Rozhden - Крылья",
+          "listenLabel": "Слушать",
+          "playerInfo": "Без тебя Rozhden",
+          "playing": true,
+          "hasNext": true,
+          "hasPrevious": true,
+          "progressTrack": 1290,
+          "progressFill": 5.412499904632568,
+          "seekLeft": 47.400001525878906,
+          "seekTop": 820,
+          "seekWidth": 1290,
+          "seekHeight": 7,
+          "currentTimeSec": null,
+          "durationSec": null,
+          "paused": false,
+          "observedAt": "2026-12-15T11:18:35.615Z"
+        }
+      }
+    }
+  ]
+}
