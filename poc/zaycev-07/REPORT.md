@@ -65,6 +65,19 @@ Play, Pause, Next, Previous и поиск идут в Browser Bot через `PO
 
 Критерий PASS (на iPhone слышна выбранная песня, Play/Pause и смена трека с DEV-интерфейса) не выполнен. Ссылки на поток не извлекались, файлы не писались.
 
+## ZAYCEV-07C — тишина при живом WebRTC
+
+На прошлом ручном прогоне iPhone показывал `WS: webrtc`, `Remote: live`, `Publisher: on`, `Audio: playing`, кодек `audio/opus`. Песня Zaycev при этом звучала на ПК, а телефон молчал. `Remote: live` означает только событие `ontrack`. ICE был `host=2 srflx=1 mdns=2`; mDNS сам по себе причиной не считается.
+
+Две исправленные точки, где звук терялся без ошибки на экране:
+
+- Страница захвата останавливала видеодорожку `getDisplayMedia`. В Chrome это завершает весь захват вкладки, и аудиодорожка остаётся без сигнала. Видеодорожка теперь остаётся в немом превью.
+- На iPhone `audio.play()` вызывался уже после `ontrack`, а отказ глотался. Connect сразу запускает элемент, отдельная кнопка «Включить звук» повторяет `play()`, на экране виден текст результата.
+
+Диагностика разделяет звук ПК и звук в телефоне. На странице захвата строка «Захвачено» называет `displaySurface` и подпись дорожки. Уровень берётся из захваченной дорожки. `outbound-rtp` показывает пакеты и байты. На iPhone видны `play()`, `audio.paused`, `iceConnectionState`, `connectionState`, `inbound-rtp` packets/bytes/audioLevel. Пока уровень захвата 0, статус моста не ставится в `playing`.
+
+Слышимость своего тона на iPhone после этой правки ещё не подтверждена: её даёт только ручное «Поделиться» в открытом Chrome. Соединение WebRTC само по себе PASS не считается.
+
 ## Защита
 
 - Стенд слушает только `127.0.0.1`. Без bearer — 401. `NODE_ENV=production` — 403 `DEV_ONLY`. Чужой адрес — 403 `LOOPBACK_ONLY`. Токен пишется в `poc/zaycev-07/.dev-token` и в git не входит.
@@ -76,14 +89,14 @@ Play, Pause, Next, Previous и поиск идут в Browser Bot через `PO
 
 ## Проверки
 
-- `npm test` — 1115 pass, 0 fail
-- `node poc/zaycev-07/tab-share-probe.mjs` — тон в вкладке есть, `getDisplayMedia` за 6 с не завершился, дорожек 0, WebSocket не открыт
+- `npm test` — 1121 pass, 0 fail
 - `npm run lint` — exit 0 (прежние предупреждения в AlbumPage, ArtistPage, ProviderAuthPanel)
 - `npm run build` — exit 0
+- Слух на iPhone после правки 07C — ждёт ручного «Поделиться», PASS не ставился
 
-Яндекс Музыка, основной AudioPlayer и production не менялись. Merge и deploy не делались.
+Яндекс Музыка, основной AudioPlayer и production не менялись. Аккаунты и DEV-базы не удалялись. Merge и deploy не делались.
 
-Код ZAYCEV-07B: `4da48cc8d035da5dccb6a03b2e462ab829d7d1ac`. Предыдущая защита: `910a0930d9607ed4f49e15c30631b542e5a4b80d`.
+Код ZAYCEV-07C: `dbc14d425a02310d42db38d79a3d43bf03b30b83`. ZAYCEV-07B: `4da48cc8d035da5dccb6a03b2e462ab829d7d1ac`. Auth для телефона снова на `.data/swipemusic.sqlite`.
 
 ## Запуск
 
@@ -95,4 +108,4 @@ npm run dev:zaycev-stand
 
 Для WebRTC-моста нужен `SWIPE_DEV_AUDIO_BRIDGE_TOKEN` длиной от 16 символов. Встроенного секрета нет.
 
-На компьютере: «Открыть захват в Chrome бота», затем «Разрешить звук этой вкладки» или «Разрешить звук вкладки Zaycev». В окне Chrome вручную включить звук вкладки и нажать «Поделиться». На iPhone в той же сети: `npm run dev:lan`, страница DEV Audio Bridge, Connect. Кнопки песни ходят в бота.
+На компьютере в Chrome бота: «Включить свой тон», затем «Разрешить звук этой вкладки». В диалоге Chrome выбрать вкладку «Захват звука вкладки», включить «Поделиться звуком вкладки» и нажать «Поделиться». Строка «Захвачено» должна назвать эту вкладку, уровень — быть больше нуля. На iPhone: https://192.168.1.76:5173/dev/audio-bridge, Connect и при необходимости «Включить звук». Смотреть диагноз inbound-rtp, а не только Remote live. Для Zaycev после этого — «Разрешить звук вкладки Zaycev» и вкладка zaycev.net.
