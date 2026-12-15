@@ -34,6 +34,10 @@ import { SAVE_FAILED_MESSAGE } from '../services/libraryPersistence/statusStore'
 import { useAuthStore } from '../store/authStore'
 import { useCanonicalLibraryStore } from '../store/canonicalLibraryStore'
 import { useCollectionStore } from '../store/collectionStore'
+import {
+  isZaycevTrack,
+  openZaycevTrackInSite,
+} from '../sources/adapters/zaycev'
 import { getSourceDisplayName } from '../utils/sourceDisplay'
 import {
   applyCatalogRemoveResult,
@@ -223,6 +227,24 @@ export default function CatalogDetail() {
     if (busyKey || playBusyRef.current) {
       setPlayError(CATALOG_PLAYBACK_MESSAGE.BUSY)
       return
+    }
+    if (startCanonicalTrackId) {
+      const item = tracks.find(
+        (entry) => entry.canonicalTrack.id === startCanonicalTrackId,
+      )
+      const zaycevCopy = item?.copies.find((copy) => isZaycevTrack(copy))
+      const onlyZaycev =
+        Boolean(zaycevCopy) &&
+        (item?.copies.every((copy) => isZaycevTrack(copy)) ?? false)
+      if (onlyZaycev && zaycevCopy) {
+        const opened = openZaycevTrackInSite(zaycevCopy.externalId)
+        if (!opened.ok && opened.reason === 'POPUP_BLOCKED') {
+          window.location.assign(
+            `https://zaycev.net/pages/${zaycevCopy.externalId}.shtml`,
+          )
+        }
+        return
+      }
     }
     playBusyRef.current = true
     const generation = ++playGeneration.current

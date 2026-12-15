@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Zaycev DEV-стенд</title>
+  <style>
+    body { font-family: sans-serif; margin: 24px; max-width: 820px; }
+    button { margin: 0 8px 8px 0; }
+    li { margin: 6px 0; }
+    pre { background: #f4f4f4; padding: 12px; white-space: pre-wrap; }
+    .note { color: #444; }
+  </style>
+</head>
+<body>
+  <h1>Zaycev DEV-стенд</h1>
+  <p class="note">Один Chrome на zaycev.net. Звук уходит на iPhone только после ручного разрешения Chrome на захват вкладки.</p>
+  <p>
+    <input id="query" value="Крылья" />
+    <button id="search" type="button">Найти</button>
+    <button id="pause" type="button">Пауза</button>
+    <button id="next" type="button">Дальше</button>
+    <button id="previous" type="button">Назад</button>
+    <button id="seek" type="button">Перемотать</button>
+    <button id="state" type="button">Обновить</button>
+    <button id="capture" type="button">Открыть захват в Chrome бота</button>
+  </p>
+  <ul id="hits"></ul>
+  <h2>Состояние сайта</h2>
+  <pre id="out">нет данных</pre>
+  <h2>WebRTC</h2>
+  <p class="note">Кнопка «Открыть захват» поднимает страницу в том же Chrome, где Zaycev. Там нужно вручную включить «Поделиться звуком вкладки». Потом на iPhone — Connect в DEV Audio Bridge.</p>
+  <button id="tone" type="button">Контракт тестового тона</button>
+  <pre id="tone-out"></pre>
+  <script>
+    const token = '__TOKEN__'
+    const out = document.querySelector('#out')
+    const hits = document.querySelector('#hits')
+    async function command(body) {
+      const response = await fetch('/api/command', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + token,
+        },
+        body: JSON.stringify(body),
+      })
+      const json = await response.json()
+      out.textContent = JSON.stringify(json, null, 2)
+      return json
+    }
+    function showHits(list) {
+      hits.replaceChildren()
+      for (const hit of list ?? []) {
+        const item = document.createElement('li')
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = hit.artist + ' — ' + hit.title
+        button.addEventListener('click', () => command({ op: 'play', hit }))
+        item.append(button)
+        hits.append(item)
+      }
+    }
+    document.querySelector('#search').addEventListener('click', async () => {
+      const json = await command({ op: 'search', query: document.querySelector('#query').value })
+      if (json.ok === false) {
+        showHits([])
+        const note = document.createElement('li')
+        note.textContent = json.message || json.error || 'Поиск не обновил результаты'
+        hits.append(note)
+        return
+      }
+      showHits(json.hits)
+    })
+    document.querySelector('#pause').addEventListener('click', () => command({ op: 'pause' }))
+    document.querySelector('#next').addEventListener('click', () => command({ op: 'next' }))
+    document.querySelector('#previous').addEventListener('click', () => command({ op: 'previous' }))
+    document.querySelector('#seek').addEventListener('click', () => command({ op: 'seek', ratio: 0.45 }))
+    document.querySelector('#state').addEventListener('click', () => command({ op: 'state' }))
+    document.querySelector('#capture').addEventListener('click', () => command({ op: 'open-capture' }))
+    document.querySelector('#tone').addEventListener('click', async () => {
+      const json = await command({ op: 'webrtc' })
+      document.querySelector('#tone-out').textContent = JSON.stringify(json, null, 2)
+    })
+    command({ op: 'start' }).catch((error) => {
+      out.textContent = String(error)
+    })
+  </script>
+</body>
+</html>

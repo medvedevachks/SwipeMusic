@@ -1,0 +1,100 @@
+{
+  "failed": false,
+  "steps": [
+    {
+      "name": "auth",
+      "ok": true,
+      "status": 401
+    },
+    {
+      "name": "start",
+      "ok": true,
+      "href": "https://zaycev.net/"
+    },
+    {
+      "name": "search",
+      "ok": true,
+      "count": 10,
+      "externalId": "247742/24774258"
+    },
+    {
+      "name": "play",
+      "ok": true,
+      "externalId": "247742/24774258",
+      "playerInfo": "Крылья Rozhden",
+      "advanced": true
+    },
+    {
+      "name": "pause",
+      "ok": true
+    },
+    {
+      "name": "resume-same-track",
+      "ok": true,
+      "playerInfo": "Крылья Rozhden"
+    },
+    {
+      "name": "seek",
+      "ok": true,
+      "delta": 573.9250364303589
+    },
+    {
+      "name": "next",
+      "ok": true,
+      "before": "Крылья Rozhden",
+      "after": "Без тебя Rozhden"
+    },
+    {
+      "name": "previous",
+      "ok": true,
+      "before": "Без тебя Rozhden",
+      "after": "Крылья Rozhden",
+      "backToWings": true
+    },
+    {
+      "name": "search-while-playing",
+      "ok": true,
+      "via": "in-page",
+      "count": 10,
+      "playbackBefore": true,
+      "playbackAfter": true,
+      "playerInfoAfter": "Крылья Rozhden"
+    },
+    {
+      "name": "switch-track",
+      "ok": true,
+      "externalId": "45560/4556017",
+      "playerInfo": "Без тебя Rozhden"
+    },
+    {
+      "name": "capture",
+      "ok": true,
+      "dom": {
+        "audioElementCount": 0,
+        "videoElementCount": 0,
+        "mediaCaptureStream": true,
+        "getDisplayMedia": true,
+        "audioContext": true
+      },
+      "verdict": {
+        "forwardToSwipe": false,
+        "status": "BLOCKED",
+        "technical": [
+          "NO_MEDIA_ELEMENT",
+          "NO_SILENT_OUTPUT_TAP",
+          "GET_DISPLAY_MEDIA_NEEDS_USER_SHARE"
+        ],
+        "license": "RETRANSMISSION_NOT_LICENSED"
+      }
+    },
+    {
+      "name": "webrtc-tone",
+      "ok": true,
+      "contract": {
+        "transport": "tone.wav",
+        "connectedToZaycev": false,
+        "bind": "127.0.0.1"
+      }
+    }
+  ]
+}
