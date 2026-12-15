@@ -1,0 +1,9 @@
+{
+  "name": "zaycev-06-browser-bot",
+  "private": true,
+  "type": "module",
+  "description": "DEV-only Playwright bot for the official Zaycev.net site UI",
+  "dependencies": {
+    "playwright": "1.49.1"
+  }
+}
