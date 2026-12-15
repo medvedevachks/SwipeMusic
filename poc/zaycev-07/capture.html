@@ -4,20 +4,22 @@
   <meta charset="utf-8" />
   <title>Захват звука вкладки</title>
   <style>
-    body { font-family: sans-serif; margin: 24px; max-width: 720px; line-height: 1.45; }
+    body { font-family: sans-serif; margin: 24px; max-width: 760px; line-height: 1.45; }
     button { margin: 0 8px 8px 0; padding: 8px 12px; }
     ol { padding-left: 20px; }
-    #status { background: #f4f4f4; padding: 12px; white-space: pre-wrap; }
+    #source, #meter, #status { background: #f4f4f4; padding: 12px; white-space: pre-wrap; margin-top: 8px; }
+    video { display: block; width: 240px; height: 135px; background: #111; margin-top: 8px; }
   </style>
 </head>
 <body>
   <h1>Звук вкладки → WebRTC</h1>
-  <p>Это не плеер Swipe. Chrome сам спросит разрешение. Галочку «Поделиться звуком вкладки» нужно включить руками. Автоматически её никто не ставит.</p>
+  <p>Это не плеер Swipe. Chrome сам спросит разрешение. Галочку «Поделиться звуком вкладки» нужно включить руками. Звук, который слышен на компьютере из другой вкладки, в телефон не попадает.</p>
   <ol>
-    <li>Для проверки своего тона нажмите «Включить свой тон», затем «Разрешить звук этой вкладки».</li>
-    <li>В окне Chrome выберите эту вкладку, включите звук вкладки и нажмите «Поделиться».</li>
+    <li>Для своего тона нажмите «Включить свой тон», затем «Разрешить звук этой вкладки».</li>
+    <li>В окне Chrome выберите вкладку «Захват звука вкладки», включите звук вкладки и нажмите «Поделиться».</li>
+    <li>Строка «Захвачено» должна назвать именно эту вкладку, а уровень сигнала — быть больше нуля.</li>
     <li>Для Zaycev сначала запустите песню ботом, затем «Разрешить звук вкладки Zaycev» и выберите вкладку zaycev.net с той же галочкой.</li>
-    <li>На iPhone откройте DEV Audio Bridge в той же Wi‑Fi сети и нажмите Connect.</li>
+    <li>На iPhone откройте DEV Audio Bridge и нажмите Connect. Смотрите inbound-rtp и результат play(), а не только Remote live.</li>
   </ol>
   <p>
     <button id="tone" type="button">Включить свой тон</button>
@@ -25,38 +27,96 @@
     <button id="share-other" type="button">Разрешить звук вкладки Zaycev</button>
     <button id="stop-tone" type="button">Остановить тон</button>
   </p>
+  <video id="preview" muted playsinline></video>
+  <div id="source">Захвачено: ещё нет.</div>
+  <div id="meter">Уровень: —. outbound-rtp: —.</div>
   <div id="status">Ожидание.</div>
   <script>
+    const SIGNAL_FLOOR = 0.01
     const signalUrl = __SIGNAL_JSON__
     const token = __BRIDGE_TOKEN_JSON__
+    const sourceEl = document.querySelector('#source')
+    const meterEl = document.querySelector('#meter')
     const statusEl = document.querySelector('#status')
+    const preview = document.querySelector('#preview')
     let tone = null
     let ws = null
     let pc = null
+    let currentStream = null
+    let meterTimer = null
+    let statsTimer = null
+    let level = null
+    let packets = null
+    let bytes = null
+    let iceState = null
+    let connectionState = null
+    let publishedTrack = null
 
-    function setStatus(text) {
-      statusEl.textContent = text
+    function captureSource(surface, audioLabel, videoLabel) {
+      const name = audioLabel || videoLabel || 'без имени'
+      const where = surface || 'неизвестно'
+      return 'Захвачено: ' + where + ', «' + name + '». Звук других вкладок на компьютере в этот замер не входит.'
+    }
+
+    function describePublisher(surface) {
+      if (iceState === 'failed' || connectionState === 'failed') {
+        return 'Сигнал не уходит: ICE не установлен.'
+      }
+      if (surface && surface !== 'browser') {
+        return 'Захвачен не вкладка браузера. Для тона и Zaycev нужна вкладка Chrome.'
+      }
+      if (level == null) return 'Дорожка есть, уровень ещё не измерен.'
+      if (level < SIGNAL_FLOOR) return 'В захваченной вкладке сигнал 0. На телефон уходит тишина.'
+      if ((packets ?? 0) === 0) return 'В захваченной вкладке сигнал есть, исходящие RTP ещё не пошли.'
+      return 'В захваченной вкладке сигнал есть, исходящие RTP уходят: пакетов ' + packets + ', байт ' + (bytes ?? 0) + '.'
     }
 
     function send(payload) {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload))
-      }
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload))
     }
 
-    function reportLive(track) {
-      if (track && track.readyState === 'live' && !track.muted) {
-        send({ type: 'audio-state', audio: 'playing' })
-        setStatus('Браузер подтвердил живую аудиодорожку. Ждём зрителя на iPhone.')
+    function note(text) {
+      statusEl.textContent = text
+    }
+
+    function paint(surface) {
+      meterEl.textContent = 'Уровень захвата: ' + (level == null ? '—' : level.toFixed(4))
+        + '. outbound-rtp: пакетов ' + (packets ?? '—') + ', байт ' + (bytes ?? '—')
+        + '. ICE ' + (iceState ?? '—') + ', connection ' + (connectionState ?? '—') + '.'
+      if (publishedTrack) note(describePublisher(surface))
+    }
+
+    function stopTimers() {
+      if (meterTimer) clearInterval(meterTimer)
+      if (statsTimer) clearInterval(statsTimer)
+      meterTimer = null
+      statsTimer = null
+    }
+
+    function dropStream() {
+      stopTimers()
+      if (currentStream) {
+        for (const track of currentStream.getTracks()) track.stop()
+      }
+      currentStream = null
+      publishedTrack = null
+      preview.srcObject = null
+      level = null
+      packets = null
+      bytes = null
+    }
+
+    function syncAudioState() {
+      if (!publishedTrack || publishedTrack.readyState !== 'live' || publishedTrack.muted) {
+        send({ type: 'audio-state', audio: 'idle' })
         return
       }
-      send({ type: 'audio-state', audio: 'idle' })
-      setStatus('Дорожка ещё не live. Состояние playing не ставим.')
+      send({ type: 'audio-state', audio: level != null && level >= SIGNAL_FLOOR ? 'playing' : 'idle' })
     }
 
     document.querySelector('#tone').addEventListener('click', async () => {
       if (tone) {
-        setStatus('Свой тон уже включён в этой вкладке.')
+        note('Свой тон уже включён в этой вкладке.')
         return
       }
       const ctx = new AudioContext()
@@ -64,76 +124,98 @@
       const osc = ctx.createOscillator()
       osc.frequency.value = 440
       const gain = ctx.createGain()
-      gain.gain.value = 0.08
+      gain.gain.value = 0.15
       osc.connect(gain)
       gain.connect(ctx.destination)
       osc.start()
       tone = { ctx, osc }
-      setStatus('Свой тон играет в этой вкладке. Теперь разрешите её звук в окне Chrome.')
+      note('Свой тон играет в этой вкладке. Теперь разрешите её звук в окне Chrome.')
     })
 
     document.querySelector('#stop-tone').addEventListener('click', () => {
       if (!tone) {
-        setStatus('Свой тон не был включён.')
+        note('Свой тон не был включён.')
         return
       }
       tone.osc.stop()
       tone.ctx.close()
       tone = null
-      setStatus('Свой тон остановлен.')
+      note('Свой тон остановлен.')
     })
 
-    async function share(preferCurrent) {
-      if (!token || token.length < 16) {
-        setStatus('Нет SWIPE_DEV_AUDIO_BRIDGE_TOKEN (нужно от 16 символов) в процессе стенда.')
-        return
-      }
-      setStatus('Открыто окно Chrome. Выберите вкладку, включите «Поделиться звуком вкладки» и нажмите «Поделиться».')
-      let stream
-      try {
-        const video = { displaySurface: 'browser' }
-        const options = {
-          video,
-          audio: true,
-          selfBrowserSurface: 'include',
+    function watchLevel(track, surface) {
+      const ctx = new AudioContext()
+      const source = ctx.createMediaStreamSource(new MediaStream([track]))
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 2048
+      source.connect(analyser)
+      const bins = new Float32Array(analyser.fftSize)
+      let lastState = ''
+      meterTimer = setInterval(() => {
+        analyser.getFloatTimeDomainData(bins)
+        let sum = 0
+        for (const value of bins) sum += value * value
+        level = Math.sqrt(sum / bins.length)
+        const state = level >= SIGNAL_FLOOR ? 'playing' : 'idle'
+        if (state !== lastState) {
+          lastState = state
+          syncAudioState()
         }
-        if (preferCurrent) options.preferCurrentTab = true
-        stream = await navigator.mediaDevices.getDisplayMedia(options)
-      } catch (error) {
-        setStatus('Chrome не выдал поток: ' + (error && error.name ? error.name + ' — ' + error.message : error))
-        return
-      }
-      const audioTracks = stream.getAudioTracks()
-      for (const track of stream.getVideoTracks()) track.stop()
-      if (audioTracks.length === 0) {
-        for (const track of stream.getTracks()) track.stop()
-        setStatus('В окне Chrome не включён звук вкладки. Нажмите кнопку ещё раз и поставьте галочку «Поделиться звуком вкладки».')
-        return
-      }
-      await publish(audioTracks[0])
+        paint(surface)
+      }, 500)
     }
 
-    async function publish(track) {
+    function watchStats(peer, surface) {
+      statsTimer = setInterval(async () => {
+        iceState = peer.iceConnectionState
+        connectionState = peer.connectionState
+        try {
+          const stats = await peer.getStats()
+          stats.forEach((report) => {
+            const row = report
+            if (row.type !== 'outbound-rtp') return
+            if (row.kind !== 'audio' && row.mediaType !== 'audio') return
+            if (typeof row.packetsSent === 'number') packets = row.packetsSent
+            if (typeof row.bytesSent === 'number') bytes = row.bytesSent
+          })
+        } catch { /* ignore */ }
+        paint(surface)
+      }, 1000)
+    }
+
+    async function publish(track, surface) {
+      if (!token || token.length < 16) {
+        note('Нет SWIPE_DEV_AUDIO_BRIDGE_TOKEN (нужно от 16 символов) в процессе стенда.')
+        return
+      }
       if (ws) {
         try { ws.close() } catch { /* ignore */ }
       }
+      publishedTrack = track
       const proto = 'bearer.' + encodeURIComponent(token)
       ws = new WebSocket(signalUrl, [proto])
       const ice = { host: 0, srflx: 0, mdns: 0 }
-      ws.onopen = () => {
-        send({ type: 'hello', role: 'publisher' })
-      }
+      ws.onopen = () => send({ type: 'hello', role: 'publisher' })
       ws.onmessage = async (ev) => {
         let msg
         try { msg = JSON.parse(String(ev.data)) } catch { return }
         if (msg.type === 'registered') {
-          setStatus('Издатель подключён к мосту. Если зритель уже на iPhone, сейчас уйдёт offer.')
+          note('Издатель подключён к мосту. Если зритель уже на iPhone, сейчас уйдёт offer.')
           return
         }
         if (msg.type === 'viewer-ready') {
           if (pc) pc.close()
+          if (statsTimer) clearInterval(statsTimer)
           pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
           pc.addTrack(track, new MediaStream([track]))
+          pc.oniceconnectionstatechange = () => {
+            iceState = pc.iceConnectionState
+            paint(surface)
+          }
+          pc.onconnectionstatechange = () => {
+            connectionState = pc.connectionState
+            paint(surface)
+          }
           pc.onicecandidate = (event) => {
             if (!event.candidate) return
             const line = event.candidate.candidate || ''
@@ -141,17 +223,13 @@
             if (line.includes(' typ srflx')) ice.srflx += 1
             if (line.includes('.local')) ice.mdns += 1
             send({ type: 'ice', candidate: event.candidate.toJSON() })
-            setStatus(
-              'ICE host=' + ice.host + ' srflx=' + ice.srflx + ' mdns=' + ice.mdns +
-              (ice.mdns && ice.host === ice.mdns
-                ? '. Адреса только .local: iPhone может не услышать, пока Chrome прячет локальный IP.'
-                : '.'),
-            )
+            note('ICE кандидаты host=' + ice.host + ' srflx=' + ice.srflx + ' mdns=' + ice.mdns + '. Это счётчик, не вывод о тишине.')
           }
           const offer = await pc.createOffer()
           await pc.setLocalDescription(offer)
           send({ type: 'offer', sdp: pc.localDescription })
-          reportLive(track)
+          watchStats(pc, surface)
+          syncAudioState()
           return
         }
         if (msg.type === 'answer' && pc) {
@@ -162,20 +240,54 @@
           try { await pc.addIceCandidate(msg.candidate) } catch { /* ignore */ }
         }
       }
-      ws.onerror = () => setStatus('WebSocket моста не открылся. Проверьте, что auth-сервер слушает 127.0.0.1 и секрет задан.')
+      ws.onerror = () => note('WebSocket моста не открылся. Проверьте, что auth-сервер слушает 127.0.0.1 и секрет задан.')
       track.onmute = () => send({ type: 'audio-state', audio: 'paused' })
-      track.onunmute = () => reportLive(track)
+      track.onunmute = () => syncAudioState()
       track.onended = () => {
         send({ type: 'audio-state', audio: 'stopped' })
-        setStatus('Дорожка захвата завершилась.')
+        note('Дорожка захвата завершилась.')
       }
+    }
+
+    async function share(preferCurrent) {
+      note('Открыто окно Chrome. Выберите вкладку, включите «Поделиться звуком вкладки» и нажмите «Поделиться».')
+      let stream
+      try {
+        const options = {
+          video: { displaySurface: 'browser' },
+          audio: true,
+          selfBrowserSurface: 'include',
+        }
+        if (preferCurrent) options.preferCurrentTab = true
+        stream = await navigator.mediaDevices.getDisplayMedia(options)
+      } catch (error) {
+        note('Chrome не выдал поток: ' + (error && error.name ? error.name + ' — ' + error.message : error))
+        return
+      }
+      const audioTracks = stream.getAudioTracks()
+      const videoTracks = stream.getVideoTracks()
+      if (audioTracks.length === 0) {
+        for (const track of stream.getTracks()) track.stop()
+        sourceEl.textContent = 'Захвачено: звуковой дорожки нет.'
+        note('В окне Chrome не включён звук вкладки. Нажмите кнопку ещё раз и поставьте галочку «Поделиться звуком вкладки».')
+        return
+      }
+      dropStream()
+      currentStream = stream
+      const audio = audioTracks[0]
+      const video = videoTracks[0] || null
+      const surface = video && video.getSettings ? video.getSettings().displaySurface || null : null
+      sourceEl.textContent = captureSource(surface, audio.label, video ? video.label : null)
+      if (video) {
+        preview.srcObject = new MediaStream([video])
+        await preview.play().catch(() => undefined)
+      }
+      watchLevel(audio, surface)
+      await publish(audio, surface)
     }
 
     document.querySelector('#share-self').addEventListener('click', () => share(true))
     document.querySelector('#share-other').addEventListener('click', () => share(false))
-    if (document.querySelectorAll('audio, video').length !== 0) {
-      setStatus('На странице не должно быть своего audio/video.')
-    }
   </script>
 </body>
 </html>

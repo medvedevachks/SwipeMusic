@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { describeReceiver, readInboundAudio, type ReceiverFacts } from '../services/devAudioBridge/audioPath.ts'
+
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
 
 type BridgeState = {
   enabled: boolean
@@ -29,6 +32,15 @@ export default function DevAudioBridge() {
   const [hits, setHits] = useState<
     Array<{ title: string; artist: string; externalId: string; pageUrl: string }>
   >([])
+  const [hear, setHear] = useState<ReceiverFacts>({
+    play: null,
+    paused: null,
+    ice: null,
+    connection: null,
+    packets: null,
+    bytes: null,
+    level: null,
+  })
 
   const wsRef = useRef<WebSocket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
@@ -88,18 +100,31 @@ export default function DevAudioBridge() {
 
     pc.ontrack = (ev) => {
       const stream = ev.streams[0] ?? new MediaStream([ev.track])
-      if (audioRef.current) {
-        audioRef.current.srcObject = stream
-        void audioRef.current.play().catch(() => {
-          /* autoplay may need gesture; Connect is a gesture */
+      const el = audioRef.current
+      if (el) {
+        el.muted = false
+        el.volume = 1
+        el.srcObject = stream
+        const attempt = el.play()
+        void attempt?.then(() => {
+          setHear((prev) => ({ ...prev, play: 'playing', paused: el.paused }))
+        }).catch((err: unknown) => {
+          const name = err instanceof Error ? err.name : 'Error'
+          const message = err instanceof Error ? err.message : ''
+          setHear((prev) => ({ ...prev, play: `${name}: ${message}`, paused: el.paused }))
         })
       }
       setRemoteLive(true)
       setPhase('webrtc')
     }
 
+    pc.oniceconnectionstatechange = () => {
+      setHear((prev) => ({ ...prev, ice: pc.iceConnectionState }))
+    }
+
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+      setHear((prev) => ({ ...prev, connection: pc.connectionState }))
+      if (pc.connectionState === 'failed') {
         setError(`WebRTC ${pc.connectionState}`)
       }
     }
@@ -107,9 +132,41 @@ export default function DevAudioBridge() {
     return pc
   }, [send])
 
+  const playSafari = useCallback(() => {
+    const el = audioRef.current
+    if (!el) return
+    el.muted = false
+    el.volume = 1
+    if (!el.srcObject) {
+      el.src = SILENT_WAV
+    }
+    const attempt = el.play()
+    if (!attempt) {
+      setHear((prev) => ({ ...prev, play: 'no-promise', paused: el.paused }))
+      return
+    }
+    void attempt.then(() => {
+      setHear((prev) => ({ ...prev, play: el.srcObject ? 'playing' : 'unlocked', paused: el.paused }))
+    }).catch((err: unknown) => {
+      const name = err instanceof Error ? err.name : 'Error'
+      const message = err instanceof Error ? err.message : ''
+      setHear((prev) => ({ ...prev, play: `${name}: ${message}`, paused: el.paused }))
+    })
+  }, [])
+
   const connect = useCallback(() => {
     setError(null)
+    setHear({
+      play: null,
+      paused: null,
+      ice: null,
+      connection: null,
+      packets: null,
+      bytes: null,
+      level: null,
+    })
     disconnect()
+    playSafari()
     setPhase('connecting')
 
     const ws = new WebSocket(wsUrl())
@@ -189,7 +246,37 @@ export default function DevAudioBridge() {
         setPhase((prev) => (prev === 'idle' ? prev : 'idle'))
       }
     }
-  }, [cleanupPeer, disconnect, ensurePeer, send])
+  }, [cleanupPeer, disconnect, ensurePeer, playSafari, send])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const pc = pcRef.current
+      const el = audioRef.current
+      if (!pc) return
+      void pc.getStats().then((stats) => {
+        const rows: Array<{
+          type?: string
+          kind?: string
+          mediaType?: string
+          packetsReceived?: number
+          bytesReceived?: number
+          audioLevel?: number
+        }> = []
+        stats.forEach((report) => {
+          rows.push(report as (typeof rows)[number])
+        })
+        const inbound = readInboundAudio(rows)
+        setHear((prev) => ({
+          ...prev,
+          ...inbound,
+          ice: pc.iceConnectionState,
+          connection: pc.connectionState,
+          paused: el ? el.paused : prev.paused,
+        }))
+      }).catch(() => undefined)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const runBot = useCallback(async (op: string, extra?: Record<string, unknown>) => {
     setBotBusy(op)
@@ -258,10 +345,11 @@ export default function DevAudioBridge() {
       <ol className="list-decimal pl-5 text-sm text-[var(--color-muted)]">
         <li>На компьютере откройте стенд и «Открыть захват в Chrome бота».</li>
         <li>В окне Chrome включите звук вкладки руками. Флаги разрешения не используются.</li>
-        <li>На этом устройстве нажмите Connect. Для своего тона выберите вкладку захвата, для песни — вкладку Zaycev.</li>
+        <li>На этом устройстве нажмите Connect, затем при необходимости «Включить звук». Смотрите диагноз ниже: Remote live не означает, что звук слышен.</li>
       </ol>
 
       <audio ref={audioRef} autoPlay playsInline controls className="w-full" />
+      <p className="text-sm">{describeReceiver(hear)}</p>
 
       <div className="grid grid-cols-2 gap-2 text-sm">
         <div>WS: {phase}</div>
@@ -270,6 +358,13 @@ export default function DevAudioBridge() {
         <div>Audio: {state?.audio ?? '—'}</div>
         <div>Codec: {codecHint}</div>
         <div>Updated: {state?.updatedAt ? new Date(state.updatedAt).toLocaleTimeString() : '—'}</div>
+        <div>Safari play: {hear.play ?? '—'}</div>
+        <div>audio.paused: {hear.paused == null ? '—' : String(hear.paused)}</div>
+        <div>ICE: {hear.ice ?? '—'}</div>
+        <div>connection: {hear.connection ?? '—'}</div>
+        <div>inbound packets: {hear.packets ?? '—'}</div>
+        <div>inbound bytes: {hear.bytes ?? '—'}</div>
+        <div>inbound level: {hear.level == null ? '—' : hear.level.toFixed(4)}</div>
       </div>
 
       {error || state?.lastError ? (
@@ -283,6 +378,13 @@ export default function DevAudioBridge() {
           onClick={connect}
         >
           Connect
+        </button>
+        <button
+          type="button"
+          className="rounded-md border border-[var(--color-border)] px-4 py-2 text-sm"
+          onClick={playSafari}
+        >
+          Включить звук
         </button>
         <button
           type="button"
