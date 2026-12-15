@@ -30,7 +30,9 @@ Play / Pause / Next / Previous идут в Browser Bot. Название и ис
 
 ## Проверки на ПК
 
-`npm test` — 1160 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
+`npm test` — 1161 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
+
+Play больше не называет любой HTTP 500 остановленным Chrome. `STAND_OFFLINE` — стенд недоступен. `BROWSER_OFFLINE` — браузер бота не подключён. `COMMAND_FAILED` показывает первую строку реальной ошибки и фазу `failed`. Если вкладка Zaycev закрыта, а окно Chrome ещё живо, бот открывает новую вкладку в том же окне и не запускает второй Chrome на занятый профиль.
 
 ПК больше не становится слушателем WebRTC из-за адреса `192.168.1.76`. По умолчанию экран только управляет. Телефон включает «Слушать на этом устройстве» и один этот выбор сохраняется. Закрытие вкладки шлёт `bye` и отпускает слот; перезагрузка той же вкладки заменяет свой сокет, чужой открытый viewer не вытесняет.
 

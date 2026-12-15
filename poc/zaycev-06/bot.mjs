@@ -115,10 +115,49 @@ export class ZaycevBrowser {
     this.searchPollMs = options.searchPollMs ?? 200
   }
 
+  pageClosed() {
+    try {
+      return !this.page || this.page.isClosed()
+    } catch {
+      return true
+    }
+  }
+
+  async reopenPlayer() {
+    if (!this.context) return null
+    let alive = false
+    try {
+      alive = this.context.pages().some((page) => !page.isClosed())
+    } catch {
+      alive = false
+    }
+    if (!alive) {
+      await this.context.close().catch(() => undefined)
+      this.context = null
+      this.page = null
+      this.searchPage = null
+      return null
+    }
+    try {
+      this.page = await this.context.newPage()
+      await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+      await this.dismissOverlays()
+      return { already: false, href: this.page.url(), title: await this.page.title() }
+    } catch {
+      await this.context.close().catch(() => undefined)
+      this.context = null
+      this.page = null
+      this.searchPage = null
+      return null
+    }
+  }
+
   async start() {
-    if (this.page && !this.page.isClosed()) {
+    if (this.page && !this.pageClosed()) {
       return { already: true, href: this.page.url() }
     }
+    const reopened = await this.reopenPlayer()
+    if (reopened) return reopened
     mkdirSync(PROFILE, { recursive: true })
     mkdirSync(this.artifactDir, { recursive: true })
     this.context = await chromium.launchPersistentContext(PROFILE, {
@@ -166,10 +205,13 @@ export class ZaycevBrowser {
   }
 
   async readState() {
-    if (!this.page) {
-      return { connected: false, playing: false }
+    if (this.pageClosed()) {
+      this.page = null
+      return { connected: false, playing: false, error: 'BROWSER_OFFLINE' }
     }
-    const raw = await this.page.evaluate(() => {
+    let raw
+    try {
+      raw = await this.page.evaluate(() => {
       const text = (el) => (el?.innerText || '').replace(/\s+/g, ' ').trim()
       const listen = document.querySelector('[data-qa="listen-track-button"]')
       const info = document.querySelector('[data-qa="player-info"]')
@@ -211,6 +253,19 @@ export class ZaycevBrowser {
         durationSec: audio && Number.isFinite(audio.duration) ? audio.duration : null,
       }
     })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/has been closed|Target closed|Browser closed/i.test(message)) {
+        this.page = null
+        return {
+          connected: false,
+          playing: false,
+          error: 'BROWSER_OFFLINE',
+          message: message.split('\n')[0],
+        }
+      }
+      throw error
+    }
     return {
       connected: true,
       ...raw,
@@ -656,7 +711,7 @@ export class ZaycevBrowser {
   }
 
   async ensure() {
-    if (!this.page || this.page.isClosed()) {
+    if (this.pageClosed()) {
       await this.start()
     }
     return this.page

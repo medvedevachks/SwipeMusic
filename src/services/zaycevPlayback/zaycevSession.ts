@@ -102,19 +102,26 @@ function enqueueCommand<T>(task: () => Promise<T>): Promise<T> {
 }
 
 async function command(op: string, extra?: Record<string, unknown>) {
-  const response = await fetch('/api/dev/zaycev-stand/command', {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ op, ...extra }),
-  })
-  let json: Record<string, unknown> = {}
   try {
-    json = (await response.json()) as Record<string, unknown>
+    const response = await fetch('/api/dev/zaycev-stand/command', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op, ...extra }),
+    })
+    let json: Record<string, unknown> = {}
+    try {
+      json = (await response.json()) as Record<string, unknown>
+    } catch {
+      json = {}
+    }
+    return { status: response.status, json }
   } catch {
-    json = {}
+    return {
+      status: 0,
+      json: { ok: false, error: 'STAND_OFFLINE', message: 'Стенд Zaycev недоступен.' },
+    }
   }
-  return { status: response.status, json }
 }
 
 function hitOf(track: Track) {

@@ -38,13 +38,6 @@ export type ZaycevDecision = {
   label: string | null
 }
 
-const CHROME_ERRORS = new Set([
-  'STAND_OFFLINE',
-  'COMMAND_FAILED',
-  'BROWSER_OFFLINE',
-  'SEARCH_FAILED',
-])
-
 export function zaycevShowsSource(phase: ZaycevPhase): boolean {
   return phase === 'playing' || phase === 'paused'
 }
@@ -67,15 +60,24 @@ export function decideZaycevPlay(probe: ZaycevPlayProbe): ZaycevDecision {
       'retry',
     )
   }
-  if (
-    probe.playStatus === 502 ||
-    probe.playStatus === 500 ||
-    probe.playStatus === 0 ||
-    (probe.playError != null && CHROME_ERRORS.has(probe.playError))
-  ) {
+  if (probe.playStatus === 502 || probe.playStatus === 0 || probe.playError === 'STAND_OFFLINE') {
     return hidden(
       'needs-chrome',
-      'Chrome бота не запущен. Откройте стенд и повторите. Play не подтверждён.',
+      'Стенд Zaycev недоступен (STAND_OFFLINE). Play не запущен.',
+      'retry',
+    )
+  }
+  if (probe.playError === 'BROWSER_OFFLINE') {
+    return hidden(
+      'needs-chrome',
+      probe.playMessage || 'Chrome бота не запущен. Откройте стенд и повторите. Play не подтверждён.',
+      'retry',
+    )
+  }
+  if (probe.playStatus === 500 || probe.playError === 'COMMAND_FAILED') {
+    return hidden(
+      'failed',
+      probe.playMessage || 'Команда стенда не выполнилась (COMMAND_FAILED). Play не подтверждён.',
       'retry',
     )
   }

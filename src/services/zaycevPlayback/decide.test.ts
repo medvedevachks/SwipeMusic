@@ -41,7 +41,36 @@ test('source appears only after the phone receives audio', () => {
 })
 
 test('chrome, turn, capture and login stay distinct and are not a successful play', () => {
-  assert.equal(decideZaycevPlay({ ...ready, playStatus: 502, playOk: false, botPlaying: false }).phase, 'needs-chrome')
+  const offline = decideZaycevPlay({
+    ...ready,
+    playStatus: 502,
+    playOk: false,
+    botPlaying: false,
+    playError: 'STAND_OFFLINE',
+  })
+  assert.equal(offline.phase, 'needs-chrome')
+  assert.match(offline.message ?? '', /STAND_OFFLINE/)
+  assert.equal((offline.message ?? '').includes('Chrome бота не запущен'), false)
+  const crashed = decideZaycevPlay({
+    ...ready,
+    playStatus: 500,
+    playOk: false,
+    botPlaying: false,
+    playError: 'COMMAND_FAILED',
+    playMessage: 'browserType.launchPersistentContext: Target page, context or browser has been closed',
+  })
+  assert.equal(crashed.phase, 'failed')
+  assert.match(crashed.message ?? '', /Target page, context or browser has been closed/)
+  assert.equal((crashed.message ?? '').includes('Chrome бота не запущен'), false)
+  const browser = decideZaycevPlay({
+    ...ready,
+    playStatus: 422,
+    playOk: false,
+    botPlaying: false,
+    playError: 'BROWSER_OFFLINE',
+  })
+  assert.equal(browser.phase, 'needs-chrome')
+  assert.match(browser.message ?? '', /Chrome бота не запущен/)
   assert.equal(decideZaycevPlay({ ...ready, icePolicy: null, iceStatus: 200 }).phase, 'needs-turn')
   assert.equal(
     decideZaycevPlay({ ...ready, publisherConnected: false, bridgeAudio: 'idle' }).phase,
