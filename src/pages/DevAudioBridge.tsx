@@ -24,18 +24,9 @@ type BridgeState = {
 
 type ConnPhase = 'idle' | 'connecting' | 'connected' | 'webrtc' | 'error'
 
-function waitIceGathering(pc: RTCPeerConnection): Promise<void> {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(resolve, 4000)
-    const done = () => {
-      if (pc.iceGatheringState !== 'complete') return
-      window.clearTimeout(timer)
-      pc.removeEventListener('icegatheringstatechange', done)
-      resolve()
-    }
-    pc.addEventListener('icegatheringstatechange', done)
-  })
+type IceRoute = {
+  policy?: string
+  iceServers?: RTCIceServer[]
 }
 
 function wsUrl(): string {
@@ -67,6 +58,7 @@ export default function DevAudioBridge() {
   const [iceFacts, setIceFacts] = useState({
     local: [] as string[],
     remote: [] as string[],
+    pairs: [] as string[],
     selected: null as string | null,
     applyError: null as string | null,
   })
@@ -76,6 +68,10 @@ export default function DevAudioBridge() {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const pendingIce = useRef(createRemoteCandidateQueue<RTCIceCandidateInit | null>())
   const signalChain = useRef(Promise.resolve())
+  const iceRoute = useRef<IceRoute>({
+    policy: 'all',
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  })
 
   const cleanupPeer = useCallback(() => {
     pendingIce.current = createRemoteCandidateQueue()
@@ -117,16 +113,15 @@ export default function DevAudioBridge() {
     if (pcRef.current) {
       return pcRef.current
     }
+    const route = iceRoute.current
     const pc = new RTCPeerConnection({
-      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      iceServers: route.iceServers ?? [{ urls: 'stun:stun.l.google.com:19302' }],
+      iceTransportPolicy: route.policy === 'relay' ? 'relay' : 'all',
     })
     pcRef.current = pc
 
     pc.onicecandidate = (ev) => {
-      if (!ev.candidate) {
-        send({ type: 'ice', candidate: null })
-        return
-      }
+      if (!ev.candidate) return
       const parsed = parseIceCandidate(ev.candidate.candidate)
       if (parsed) {
         const line = formatCandidate(parsed)
@@ -194,6 +189,7 @@ export default function DevAudioBridge() {
   }, [])
 
   const connect = useCallback(() => {
+    void (async () => {
     setError(null)
     setHear({
       play: null,
@@ -207,19 +203,20 @@ export default function DevAudioBridge() {
     disconnect()
     pendingIce.current = createRemoteCandidateQueue()
     signalChain.current = Promise.resolve()
-    setIceFacts({ local: [], remote: [], selected: null, applyError: null })
+    setIceFacts({ local: [], remote: [], pairs: [], selected: null, applyError: null })
     playSafari()
     setPhase('connecting')
+    try {
+      const iceRes = await fetch('/api/dev/audio-bridge/ice', { credentials: 'include' })
+      if (iceRes.ok) {
+        iceRoute.current = (await iceRes.json()) as IceRoute
+      }
+    } catch {
+      /* остаётся прежний маршрут, пока auth не ответил */
+    }
 
     const applyRemote = async (pc: RTCPeerConnection, candidate: RTCIceCandidateInit | null) => {
-      if (!candidate) {
-        try {
-          await pc.addIceCandidate()
-        } catch {
-          /* конец списка кандидатов */
-        }
-        return
-      }
+      if (!candidate) return
       const parsed = parseIceCandidate(typeof candidate.candidate === 'string' ? candidate.candidate : '')
       try {
         await pc.addIceCandidate(candidate)
@@ -270,7 +267,6 @@ export default function DevAudioBridge() {
           }
           const answer = await pc.createAnswer()
           await pc.setLocalDescription(answer)
-          await waitIceGathering(pc)
           send({ type: 'answer', sdp: pc.localDescription })
 
           const receiver = pc.getReceivers().find((r) => r.track?.kind === 'audio')
@@ -283,7 +279,8 @@ export default function DevAudioBridge() {
         }
 
         if (msg.type === 'ice') {
-          const candidate = (msg.candidate ?? null) as RTCIceCandidateInit | null
+          if (msg.candidate == null) return
+          const candidate = msg.candidate as RTCIceCandidateInit
           if (pendingIce.current.accept(candidate) === 'queued') return
           const pc = pcRef.current
           if (pc) await applyRemote(pc, candidate)
@@ -309,6 +306,7 @@ export default function DevAudioBridge() {
         setPhase((prev) => (prev === 'idle' ? prev : 'idle'))
       }
     }
+    })()
   }, [cleanupPeer, disconnect, ensurePeer, playSafari, send])
 
   useEffect(() => {
@@ -340,6 +338,7 @@ export default function DevAudioBridge() {
         setIceFacts((prev) => ({
           ...prev,
           selected: ice.selected,
+          pairs: ice.pairs,
           local: prev.local.length > 0 ? prev.local : ice.local,
           remote: prev.remote.length > 0 ? prev.remote : ice.remote,
         }))
@@ -426,9 +425,11 @@ export default function DevAudioBridge() {
           selected: iceFacts.selected,
           local: iceFacts.local,
           remote: iceFacts.remote,
+          pairs: iceFacts.pairs,
           applyError: iceFacts.applyError,
         })}
       </p>
+      <p className="break-words text-sm">Проверки: {iceFacts.pairs.join(' | ') || '—'}</p>
       <p className="break-words text-sm">Локальные: {iceFacts.local.join(' | ') || '—'}</p>
       <p className="break-words text-sm">Удалённые: {iceFacts.remote.join(' | ') || '—'}</p>
 

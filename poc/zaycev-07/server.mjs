@@ -24,6 +24,24 @@ function embedJs(value) {
   return JSON.stringify(value).replaceAll('<', '\\u003c')
 }
 
+async function loadIce() {
+  const fallback = { policy: 'all', iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }
+  const bridgeToken = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+  if (bridgeToken.length < 16) return fallback
+  const authHttp = (process.env.SWIPE_AUTH_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+  try {
+    const response = await fetch(`${authHttp}/api/dev/audio-bridge/ice`, {
+      headers: { Authorization: `Bearer ${bridgeToken}` },
+    })
+    if (!response.ok) return fallback
+    const body = await response.json()
+    if (!Array.isArray(body.iceServers) || body.iceServers.length === 0) return fallback
+    return { policy: body.policy === 'relay' ? 'relay' : 'all', iceServers: body.iceServers }
+  } catch {
+    return fallback
+  }
+}
+
 function send(res, status, body) {
   const payload = JSON.stringify(body)
   res.writeHead(status, {
@@ -79,9 +97,11 @@ export function createStandServer(bot) {
       const authHttp = (process.env.SWIPE_AUTH_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
       const signal = authHttp.replace(/^http/, 'ws') + '/api/dev/audio-bridge/ws'
       const bridgeToken = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+      const ice = await loadIce()
       const html = readFileSync(CAPTURE_PATH, 'utf8')
         .replaceAll('__SIGNAL_JSON__', embedJs(signal))
         .replaceAll('__BRIDGE_TOKEN_JSON__', embedJs(bridgeToken))
+        .replaceAll('__ICE_JSON__', embedJs(ice))
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

@@ -194,10 +194,11 @@ export function readIceSnapshot(reports: Iterable<IceStatRow>): {
   local: string[]
   remote: string[]
   selected: string | null
+  pairs: string[]
 } {
   const locals = new Map<string, string>()
   const remotes = new Map<string, string>()
-  const pairs: IceStatRow[] = []
+  const pairRows: IceStatRow[] = []
   let selectedId: string | null = null
   for (const report of reports) {
     const text = candidateFromStat(report)
@@ -206,17 +207,26 @@ export function readIceSnapshot(reports: Iterable<IceStatRow>): {
     if (report.type === 'transport' && report.selectedCandidatePairId) {
       selectedId = report.selectedCandidatePairId
     }
-    if (report.type === 'candidate-pair') pairs.push(report)
+    if (report.type === 'candidate-pair') pairRows.push(report)
   }
   const pair =
-    pairs.find((item) => item.id === selectedId) ??
-    pairs.find((item) => item.selected || (item.nominated && item.state === 'succeeded'))
+    pairRows.find((item) => item.id === selectedId) ??
+    pairRows.find((item) => item.selected || (item.nominated && item.state === 'succeeded'))
   const local = pair?.localCandidateId ? locals.get(pair.localCandidateId) : undefined
   const remote = pair?.remoteCandidateId ? remotes.get(pair.remoteCandidateId) : undefined
+  const pairs = pairRows
+    .map((item) => {
+      const from = item.localCandidateId ? locals.get(item.localCandidateId) : undefined
+      const to = item.remoteCandidateId ? remotes.get(item.remoteCandidateId) : undefined
+      if (!from || !to) return null
+      return `${item.state ?? 'unknown'} ${from} → ${to}`
+    })
+    .filter((item): item is string => item !== null)
   return {
     local: [...locals.values()],
     remote: [...remotes.values()],
     selected: local && remote ? `${local} → ${remote}` : null,
+    pairs,
   }
 }
 
@@ -226,16 +236,14 @@ export function describeIcePath(input: {
   local: string[]
   remote: string[]
   applyError: string | null
+  pairs?: string[]
 }): string {
   if (input.applyError) return `addIceCandidate: ${input.applyError}`
   if (input.selected) return `Пара: ${input.selected}`
   if (input.remote.length === 0) return 'Удалённые кандидаты ещё не применены.'
-  const hosts = input.local.filter((line) => line.startsWith('host '))
-  const hasLan = hosts.some((line) => line.includes(' lan'))
-  const onlyHidden =
-    hosts.length > 0 && hosts.every((line) => line.includes('mdns') || line.includes('happ'))
-  if ((input.ice === 'checking' || input.ice === 'disconnected') && onlyHidden && !hasLan) {
-    return 'Пара не выбрана. В локальных host нет адреса LAN: только .local или Happ 172.19.0.1.'
+  const attempts = (input.pairs ?? []).filter((line) => !line.startsWith('succeeded')).slice(0, 4)
+  if (attempts.length > 0) {
+    return `Пара не выбрана. ICE ${input.ice ?? '—'}. Проверки: ${attempts.join('; ')}.`
   }
   return `Пара не выбрана. ICE ${input.ice ?? '—'}. Локальные: ${input.local.join(' | ') || '—'}. Удалённые: ${input.remote.join(' | ') || '—'}.`
 }

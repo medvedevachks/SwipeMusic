@@ -114,8 +114,11 @@ test('candidate lines distinguish LAN, Happ and mDNS without dropping them', () 
     local: ['host udp a1b2c3d4.local:54002 mdns', 'host udp 172.19.0.1:54001 happ'],
     remote: ['host udp 192.168.1.20:4000 lan'],
     applyError: null,
+    pairs: ['in-progress host udp a1b2c3d4.local:54002 mdns → host udp 192.168.1.20:4000 lan'],
   })
-  assert.match(stage, /нет адреса LAN/)
+  assert.match(stage, /in-progress/)
+  assert.match(stage, /a1b2c3d4\.local/)
+  assert.doesNotMatch(stage, /нет адреса LAN/)
 })
 
 test('selected candidate pair is reported ahead of a checking state', () => {
@@ -127,6 +130,7 @@ test('selected candidate pair is reported ahead of a checking state', () => {
   ])
   assert.match(snapshot.selected ?? '', /192\.168\.1\.76:54000/)
   assert.match(snapshot.selected ?? '', /192\.168\.1\.20:4000/)
+  assert.match(snapshot.pairs.join('\n'), /succeeded/)
   const stage = describeIcePath({
     ice: 'checking',
     selected: snapshot.selected,

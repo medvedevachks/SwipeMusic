@@ -8,6 +8,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { AppConfig } from '../config/env.ts'
 import { isTrustedProxyPeer } from '../http/clientIp.ts'
 import { peekSession, sendJson } from '../http/currentUser.ts'
+import { currentLanTurn, iceConfigFromTurn } from './lanTurn.ts'
 
 const POC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../poc/zaycev-05')
 
@@ -490,6 +491,23 @@ export function handleAudioBridgeHttp(
       return true
     }
     sendJson(res, 200, { ok: true, state: hub.state })
+    return true
+  }
+
+  if (method === 'GET' && path === `${AUDIO_BRIDGE_HTTP_PREFIX}/ice`) {
+    const session = peekSession(req, context)
+    const auth = req.headers.authorization
+    const secret = audioBridgeSecret()
+    const tokenOk =
+      secret !== null &&
+      typeof auth === 'string' &&
+      auth.startsWith('Bearer ') &&
+      auth.slice('Bearer '.length).trim() === secret
+    if (!session && !tokenOk) {
+      sendJson(res, 401, { error: 'UNAUTHENTICATED' })
+      return true
+    }
+    sendJson(res, 200, { ok: true, ...iceConfigFromTurn(currentLanTurn()) })
     return true
   }
 

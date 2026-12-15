@@ -30,6 +30,7 @@ test('stand stays on loopback and rejects bad or production access', async () =>
     assert.match(html, /Разрешить звук этой вкладки/)
     assert.equal(html.includes('__BRIDGE_TOKEN_JSON__'), false)
     assert.equal(html.includes('__SIGNAL_JSON__'), false)
+    assert.equal(html.includes('__ICE_JSON__'), false)
   } finally {
     await new Promise((resolve) => open.server.close(resolve))
   }
