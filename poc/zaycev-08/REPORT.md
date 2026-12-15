@@ -30,7 +30,7 @@ Play / Pause / Next / Previous идут в Browser Bot. Название и ис
 
 ## Проверки на ПК
 
-`npm test` — 1141 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
+`npm test` — 1154 pass, 0 fail. `npm run lint` — exit 0, прежние предупреждения AlbumPage, ArtistPage, ProviderAuthPanel. `npm run build` — exit 0.
 
 После перезапуска только стенда (auth `8787` и Vite `5173` не трогались):
 
@@ -45,6 +45,12 @@ Play / Pause / Next / Previous идут в Browser Bot. Название и ис
 ## Поиск
 
 `/api/dev/zaycev-html` для «Крылья» отвечает 200 и содержит `data-qa="track-link"`, в том числе Rozhden `247742/24774258`. «Корж» содержит Макс Корж, «Мотылёк» `245116/24511687`. Ноль треков в Swipe было из-за LAN Vite: запрос не проксировался и приходил `index.html` приложения. Парсер больше не зависит от порядка `href` и `data-qa`.
+
+## Страница исполнителя
+
+Страница `https://zaycev.net/artist/490439.shtml` отдаёт список: 10 треков Rozhden, среди них «Крылья» `247742/24774258`. Чужие одноимённые треки не попадают. Если на странице исполнителя списка нет, порт берёт поиск по имени и оставляет только карточки с тем же `artistExternalId`. Это режим `name-search`, не полная дискография. Альбомы Zaycev по-прежнему не поддерживаются, подсказка «Откройте альбом» для них не показывается.
+
+Play на странице исполнителя вызывает `useZaycevSession.play()`, а не PlaybackIntent Яндекса. WebRTC, TURN и Яндекс не менялись.
 
 ## Дополнение перед ручной приёмкой
 

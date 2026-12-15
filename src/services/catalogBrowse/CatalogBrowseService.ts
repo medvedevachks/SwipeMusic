@@ -24,6 +24,8 @@ async function createDefaultPorts(): Promise<CatalogSourcePort[]> {
 /**
  * Каталог исполнителей/альбомов поверх реальных API источников.
  * Не подменяет дискографию поисковыми hit'ами треков.
+ * Zaycev, если на странице исполнителя нет списка, отдаёт выборку поиска
+ * режимом name-search, а не paginated.
  */
 export class CatalogBrowseService {
   private ports: CatalogSourcePort[] | null
@@ -205,7 +207,11 @@ export class CatalogBrowseService {
       return { items: [], nextCursor: null, mode: 'unsupported' }
     }
     const page = await port.getArtistTracks(externalId, input)
-    return { ...page, mode: port.capabilities.artistTracks }
+    return {
+      items: page.items,
+      nextCursor: page.nextCursor,
+      mode: page.mode ?? port.capabilities.artistTracks,
+    }
   }
 
   async getArtistAlbums(

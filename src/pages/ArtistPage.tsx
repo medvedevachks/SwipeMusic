@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { SearchResultRow } from '../components/search/SearchResultRow'
 import { getCatalogBrowseService } from '../services/catalogBrowse'
 import { getPlaybackIntent } from '../services/playbackIntent'
+import { useZaycevSession } from '../services/zaycevPlayback/zaycevSession'
+import { isZaycevTrack } from '../sources/adapters/zaycev'
 import type { CatalogAlbum, CatalogArtistDetail } from '../types/catalog'
 import type { Track } from '../types/track'
 import { getSourceDisplayName } from '../utils/sourceDisplay'
@@ -55,6 +57,9 @@ export default function ArtistPage() {
         if (generation !== loadGen.current) {
           return
         }
+        setArtist((current) =>
+          current ? { ...current, tracksMode: tracksPage.mode } : current,
+        )
         setTracks(tracksPage.items)
         setTracksCursor(tracksPage.nextCursor)
         setAlbums(albumsPage.items)
@@ -165,6 +170,10 @@ export default function ArtistPage() {
     if (!track) {
       return
     }
+    if (isZaycevTrack(track)) {
+      void useZaycevSession.getState().play(track)
+      return
+    }
     void (async () => {
       try {
         await getPlaybackIntent().playSearchTrack({
@@ -238,6 +247,7 @@ export default function ArtistPage() {
         </p>
       ) : null}
 
+      {artist.albumsMode === 'unsupported' ? null : (
       <div className="space-y-3">
         <h2 className="text-sm font-medium text-[var(--color-fg)]">
           Альбомы{albums.length ? `: ${albums.length}` : ''}
@@ -298,15 +308,27 @@ export default function ArtistPage() {
           </button>
         ) : null}
       </div>
+      )}
 
       <div className="space-y-3">
         <h2 className="text-sm font-medium text-[var(--color-fg)]">
           Песни{tracks.length ? `: ${tracks.length}` : ''}
           {tracksCursor ? '+' : ''}
         </h2>
+        {artist.tracksMode === 'artist-page' ? (
+          <p className="text-xs text-[var(--color-muted)]">
+            Песни со страницы исполнителя. Это не вся дискография.
+          </p>
+        ) : artist.tracksMode === 'name-search' ? (
+          <p className="text-xs text-[var(--color-muted)]">
+            Совпадения поиска по имени. Это не полная дискография.
+          </p>
+        ) : null}
         {artist.tracksMode === 'unsupported' ? (
           <p className="text-sm text-[var(--color-muted)]">
-            Источник не отдаёт список песен исполнителя. Откройте альбом.
+            {artist.albumsMode !== 'unsupported'
+              ? 'Источник не отдаёт список песен исполнителя. Откройте альбом.'
+              : 'Источник не отдаёт список песен исполнителя.'}
           </p>
         ) : tracks.length === 0 ? (
           <p className="text-sm text-[var(--color-muted)]">Песни не найдены</p>

@@ -35,7 +35,7 @@ export type CatalogSourcePort = {
   getArtistTracks(
     externalId: string,
     input: { cursor: string | null; signal?: AbortSignal },
-  ): Promise<CatalogPage<Track>>
+  ): Promise<CatalogPage<Track> & { mode?: CatalogTracksMode }>
   getArtistAlbums(
     externalId: string,
     input: { cursor: string | null; signal?: AbortSignal },
