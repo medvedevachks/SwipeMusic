@@ -131,6 +131,16 @@ test('control mode does not open a viewer from the LAN address', () => {
   assert.ok(stopAt > 0 && shareAt > stopAt)
 })
 
+test('tab capture mutes PC speakers only when Chrome supports it', () => {
+  const capture = readFileSync(new URL('../../../poc/zaycev-07/capture.html', import.meta.url), 'utf8')
+  const share = capture.slice(capture.indexOf('async function share'), capture.indexOf("querySelector('#share-self')"))
+  assert.match(capture, /getSupportedConstraints/)
+  assert.match(capture, /suppressLocalAudioPlayback === true/)
+  assert.match(share, /audio: suppressLocal \? \{ suppressLocalAudioPlayback: true \} : true/)
+  assert.match(capture, /Этот Chrome не умеет выключать звук вкладки в динамиках/)
+  assert.match(share, /getSettings\(\)\.suppressLocalAudioPlayback/)
+})
+
 test('zaycev hides the previous progress and seek', () => {
   assert.deepEqual(zaycevLegacyMedia(true, 12, 180), {
     currentTime: 0,
