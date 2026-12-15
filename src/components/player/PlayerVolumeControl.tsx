@@ -3,6 +3,7 @@ import { VolumeIcon } from '../icons'
 type PlayerVolumeControlProps = {
   volume: number
   muted: boolean
+  disabled?: boolean
   onVolumeChange: (volume: number) => void
   onToggleMute: () => void
 }
@@ -10,6 +11,7 @@ type PlayerVolumeControlProps = {
 export default function PlayerVolumeControl({
   volume,
   muted,
+  disabled = false,
   onVolumeChange,
   onToggleMute,
 }: PlayerVolumeControlProps) {
@@ -24,6 +26,7 @@ export default function PlayerVolumeControl({
         className="deck-key deck-key-utility"
         aria-label={muted ? 'Включить звук' : 'Без звука'}
         aria-pressed={muted}
+        disabled={disabled}
         onClick={onToggleMute}
       >
         <VolumeIcon level={level} className="h-4 w-4" />
@@ -35,6 +38,7 @@ export default function PlayerVolumeControl({
         step={0.01}
         value={effective}
         aria-label="Громкость"
+        disabled={disabled}
         className="deck-volume hidden sm:block"
         onChange={(event) => {
           const next = Number(event.target.value)

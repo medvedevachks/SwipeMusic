@@ -2,12 +2,18 @@ import { create } from 'zustand'
 import { getAudioPlayer } from '../audioPlayer/index.ts'
 import { buildZaycevTrackUrl } from '../../sources/adapters/zaycev/urls.ts'
 import type { Track } from '../../types/track.ts'
+import { readAudioBridgeState } from './bridgeState.ts'
 import {
   decideZaycevPlay,
-  otherSourceShouldStopZaycev,
   type ZaycevAction,
   type ZaycevPhase,
 } from './decide.ts'
+import { createZaycevSourceHandoff } from './handoff.ts'
+import {
+  bindZaycevPhoneAudioWaiter,
+  isZaycevPhoneAudioConfirmed,
+  resetZaycevPhoneAudio,
+} from './phoneAudio.ts'
 
 export type ZaycevSnapshot = {
   phase: ZaycevPhase
@@ -41,17 +47,9 @@ type ZaycevStore = ZaycevSnapshot & {
 }
 
 let generation = 0
-let handoffArmed = false
-let releasing = false
-let phonePackets = 0
-let phoneWaiter: ((packets: number) => void) | null = null
 
-export function noteZaycevPhoneAudio(packets: number) {
-  if (!Number.isFinite(packets) || packets <= phonePackets) {
-    return
-  }
-  phonePackets = packets
-  phoneWaiter?.(phonePackets)
+export function zaycevCommandGeneration(): number {
+  return generation
 }
 
 function listensHere() {
@@ -62,30 +60,29 @@ function listensHere() {
   return host !== '127.0.0.1' && host !== 'localhost' && host !== '::1'
 }
 
-function waitForNewPackets(token: number, baseline: number, ms: number) {
-  if (phonePackets > baseline) {
+function waitForPhoneAudio(token: number, ms: number) {
+  if (isZaycevPhoneAudioConfirmed()) {
     return Promise.resolve(true)
   }
   return new Promise<boolean>((resolve) => {
     const timer = window.setTimeout(() => {
-      if (phoneWaiter) {
-        phoneWaiter = null
-      }
+      bindZaycevPhoneAudioWaiter(null)
       resolve(false)
     }, ms)
-    phoneWaiter = (packets) => {
+    bindZaycevPhoneAudioWaiter(() => {
       if (generation !== token) {
         window.clearTimeout(timer)
-        phoneWaiter = null
+        bindZaycevPhoneAudioWaiter(null)
         resolve(false)
         return
       }
-      if (packets > baseline) {
-        window.clearTimeout(timer)
-        phoneWaiter = null
-        resolve(true)
+      if (!isZaycevPhoneAudioConfirmed()) {
+        return
       }
-    }
+      window.clearTimeout(timer)
+      bindZaycevPhoneAudioWaiter(null)
+      resolve(true)
+    })
   })
 }
 
@@ -158,14 +155,11 @@ async function readBridge() {
     if (!response.ok) {
       return { status: response.status, publisherConnected: false, audio: null as string | null }
     }
-    const json = (await response.json()) as {
-      publisherConnected?: unknown
-      audio?: unknown
-    }
+    const snapshot = readAudioBridgeState(await response.json())
     return {
       status: response.status,
-      publisherConnected: json.publisherConnected === true,
-      audio: typeof json.audio === 'string' ? json.audio : null,
+      publisherConnected: snapshot.publisherConnected,
+      audio: snapshot.audio,
     }
   } catch {
     return { status: 0, publisherConnected: false, audio: null }
@@ -256,6 +250,7 @@ export const useZaycevSession = create<ZaycevStore>((set, get) => ({
       })
       return
     }
+    resetZaycevPhoneAudio()
     set({
       phase: 'starting',
       track,
@@ -330,8 +325,8 @@ export const useZaycevSession = create<ZaycevStore>((set, get) => ({
     if (!baseProbe.listensHere) {
       return
     }
-    const baseline = phonePackets
-    const heard = await waitForNewPackets(token, baseline, 8000)
+    resetZaycevPhoneAudio()
+    const heard = await waitForPhoneAudio(token, 8000)
     if (token !== generation) {
       return
     }
@@ -398,6 +393,7 @@ export const useZaycevSession = create<ZaycevStore>((set, get) => ({
       })
       return
     }
+    resetZaycevPhoneAudio()
     set({
       phase: 'starting',
       heard: false,
@@ -407,7 +403,7 @@ export const useZaycevSession = create<ZaycevStore>((set, get) => ({
     if (!listensHere()) {
       return
     }
-    const heard = await waitForNewPackets(token, phonePackets, 8000)
+    const heard = await waitForPhoneAudio(token, 8000)
     if (token !== generation) {
       return
     }
@@ -494,6 +490,7 @@ async function skip(
   const nextTrack = current.track
     ? { ...current.track, title: afterTitle, artist: afterArtist }
     : current.track
+  resetZaycevPhoneAudio()
   set({
     phase: 'starting',
     track: nextTrack,
@@ -507,7 +504,7 @@ async function skip(
   if (!listensHere()) {
     return
   }
-  const heard = await waitForNewPackets(token, phonePackets, 8000)
+  const heard = await waitForPhoneAudio(token, 8000)
   if (token !== generation) {
     return
   }
@@ -524,38 +521,38 @@ async function skip(
   set({ phase: 'playing', heard: true, message: null, action: null })
 }
 
+export function stopZaycevForOtherSource() {
+  if (useZaycevSession.getState().phase === 'idle') {
+    return
+  }
+  generation += 1
+  resetZaycevPhoneAudio()
+  useZaycevSession.setState(IDLE)
+  void enqueueCommand(() => command('pause')).catch(() => undefined)
+}
+
+const sourceHandoff = createZaycevSourceHandoff({
+  subscribe: (listener) =>
+    getAudioPlayer().subscribe((state) => {
+      listener({
+        playing: state.playing,
+        currentTrack: state.currentTrack,
+        pendingTrack: state.pendingTrack,
+      })
+    }),
+  stop: stopZaycevForOtherSource,
+  phase: () => useZaycevSession.getState().phase,
+})
+
 export function armZaycevSourceHandoff(): () => void {
-  if (!import.meta.env.DEV || handoffArmed) {
+  if (import.meta.env?.DEV !== true) {
     return () => undefined
   }
-  handoffArmed = true
-  return getAudioPlayer().subscribe((state) => {
-    const phase = useZaycevSession.getState().phase
-    if (
-      !otherSourceShouldStopZaycev({
-        phase,
-        audioPlaying: state.playing,
-        audioSourceId: state.currentTrack?.sourceId ?? null,
-        pendingSourceId: state.pendingTrack?.sourceId ?? null,
-      }) ||
-      releasing
-    ) {
-      return
-    }
-    const token = ++generation
-    releasing = true
-    void enqueueCommand(() => command('pause'))
-      .catch(() => undefined)
-      .finally(() => {
-        if (generation === token) {
-          useZaycevSession.setState(IDLE)
-        }
-        releasing = false
-      })
-  })
+  return sourceHandoff()
 }
 
 export function resetZaycevSessionForTests() {
   generation += 1
+  resetZaycevPhoneAudio()
   useZaycevSession.setState(IDLE)
 }

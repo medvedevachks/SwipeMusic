@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRemoteCandidateQueue } from '../../services/devAudioBridge/audioPath.ts'
-import { noteZaycevPhoneAudio, useZaycevSession } from '../../services/zaycevPlayback/zaycevSession'
+import { readAudioBridgeState } from '../../services/zaycevPlayback/bridgeState.ts'
+import {
+  currentZaycevPhoneConnection,
+  noteZaycevPhoneAudio,
+  readPhoneAudioStats,
+  resetZaycevPhoneAudio,
+} from '../../services/zaycevPlayback/phoneAudio.ts'
+import { decideViewerConnect, viewerErrorStopsRetry } from '../../services/zaycevPlayback/viewerClaim.ts'
+import { useZaycevSession, zaycevCommandGeneration } from '../../services/zaycevPlayback/zaycevSession'
 
 const SILENT_WAV =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
@@ -34,14 +42,17 @@ export default function ZaycevLanListener() {
       return
     }
     let stopped = false
+    let connecting = false
     let socket: WebSocket | null = null
     let peer: RTCPeerConnection | null = null
     const pending = createRemoteCandidateQueue<RTCIceCandidateInit | null>()
     let chain = Promise.resolve()
 
     const close = () => {
+      const hadPeer = peer != null
       const currentSocket = socket
       socket = null
+      connecting = false
       peer?.close()
       peer = null
       peerRef.current = null
@@ -52,12 +63,16 @@ export default function ZaycevLanListener() {
       if (audioRef.current) {
         audioRef.current.srcObject = null
       }
+      if (hadPeer) {
+        resetZaycevPhoneAudio()
+      }
     }
 
     const connect = async () => {
-      if (stopped || socket) {
+      if (stopped || socket || connecting) {
         return
       }
+      connecting = true
       let iceServers: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }]
       let policy: RTCIceTransportPolicy = 'all'
       try {
@@ -75,12 +90,14 @@ export default function ZaycevLanListener() {
         setNote('TURN ещё не ответил.')
       }
       if (stopped || policy !== 'relay') {
+        connecting = false
         if (policy !== 'relay') {
           setNote('Локальный TURN не подтверждён. Звук на телефон не включается.')
         }
         return
       }
       socket = new WebSocket(wsUrl())
+      connecting = false
       socket.onopen = () => {
         socket?.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
       }
@@ -93,7 +110,14 @@ export default function ZaycevLanListener() {
             return
           }
           if (message.type === 'error') {
-            setNote(String(message.error ?? 'WebRTC не подключился'))
+            const error = String(message.error ?? 'WebRTC не подключился')
+            if (viewerErrorStopsRetry(error)) {
+              refusedGeneration = zaycevCommandGeneration()
+              setNote('Звук уже слушает другое устройство. Этот экран не перехватывает его.')
+              close()
+              return
+            }
+            setNote(error)
             return
           }
           if (message.type === 'ice') {
@@ -112,6 +136,7 @@ export default function ZaycevLanListener() {
           }
           peer = new RTCPeerConnection({ iceServers, iceTransportPolicy: policy })
           peerRef.current = peer
+          resetZaycevPhoneAudio()
           peer.onicecandidate = (candidateEvent) => {
             if (!candidateEvent.candidate || socket?.readyState !== WebSocket.OPEN) {
               return
@@ -142,6 +167,7 @@ export default function ZaycevLanListener() {
       }
     }
 
+    let refusedGeneration = -1
     const quiet = new Set([
       'idle',
       'failed',
@@ -161,17 +187,19 @@ export default function ZaycevLanListener() {
       }
       const currentPeer = peerRef.current
       if (currentPeer) {
+        const connection = currentZaycevPhoneConnection()
         void currentPeer.getStats().then((stats) => {
-          let packets = 0
+          const reports: Array<{
+            type?: string
+            kind?: string
+            packetsReceived?: number
+            audioLevel?: number
+          }> = []
           stats.forEach((report) => {
-            const row = report as { type?: string; kind?: string; packetsReceived?: number }
-            if (row.type === 'inbound-rtp' && row.kind === 'audio') {
-              packets = Math.max(packets, row.packetsReceived ?? 0)
-            }
+            reports.push(report)
           })
-          if (packets > 0) {
-            noteZaycevPhoneAudio(packets)
-          }
+          const sample = readPhoneAudioStats(reports)
+          noteZaycevPhoneAudio({ connection, ...sample })
         }).catch(() => undefined)
       }
       if (phase !== 'starting' && phase !== 'playing' && phase !== 'paused') {
@@ -182,8 +210,21 @@ export default function ZaycevLanListener() {
           if (!response.ok) {
             return
           }
-          const body = (await response.json()) as { publisherConnected?: boolean; audio?: string }
-          if (body.publisherConnected && body.audio === 'playing') {
+          const bridge = readAudioBridgeState(await response.json())
+          const claim = decideViewerConnect({
+            viewerConnected: bridge.viewerConnected,
+            weHoldViewer: socket != null,
+            refusedThisAttempt: refusedGeneration === zaycevCommandGeneration(),
+          })
+          if (claim === 'refuse') {
+            refusedGeneration = zaycevCommandGeneration()
+            setNote('Звук уже слушает другое устройство. Этот экран не перехватывает его.')
+            return
+          }
+          if (claim === 'already') {
+            return
+          }
+          if (bridge.publisherConnected && bridge.audio === 'playing') {
             await connect()
           }
         })
