@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   captureSource,
+  createRemoteCandidateQueue,
+  describeIcePath,
   describePublisher,
   describeReceiver,
+  parseIceCandidate,
+  readIceSnapshot,
   readInboundAudio,
   readOutboundAudio,
   SIGNAL_FLOOR,
@@ -84,6 +88,53 @@ test('receiver shows the Safari play failure and a non-zero inbound level separa
     level: 0.2,
   })
   assert.match(heard, /ненулевым уровнем/)
+})
+
+test('remote ICE candidates stay queued until the remote description is ready', () => {
+  const queue = createRemoteCandidateQueue<string>()
+  assert.equal(queue.accept('phone-1'), 'queued')
+  assert.equal(queue.accept('phone-2'), 'queued')
+  assert.deepEqual(queue.flush(), ['phone-1', 'phone-2'])
+  assert.equal(queue.accept('phone-3'), 'apply')
+})
+
+test('candidate lines distinguish LAN, Happ and mDNS without dropping them', () => {
+  const lan = parseIceCandidate('candidate:1 1 udp 1 192.168.1.76 54000 typ host')
+  const happ = parseIceCandidate('candidate:2 1 udp 1 172.19.0.1 54001 typ host')
+  const mdns = parseIceCandidate('candidate:3 1 udp 1 a1b2c3d4.local 54002 typ host')
+  const srflx = parseIceCandidate('candidate:4 1 udp 1 203.0.113.8 54003 typ srflx raddr 192.168.1.76 rport 54000')
+  assert.equal(lan?.lan, true)
+  assert.equal(happ?.happ, true)
+  assert.equal(happ?.lan, false)
+  assert.equal(mdns?.mdns, true)
+  assert.equal(srflx?.type, 'srflx')
+  const stage = describeIcePath({
+    ice: 'checking',
+    selected: null,
+    local: ['host udp a1b2c3d4.local:54002 mdns', 'host udp 172.19.0.1:54001 happ'],
+    remote: ['host udp 192.168.1.20:4000 lan'],
+    applyError: null,
+  })
+  assert.match(stage, /нет адреса LAN/)
+})
+
+test('selected candidate pair is reported ahead of a checking state', () => {
+  const snapshot = readIceSnapshot([
+    { type: 'local-candidate', id: 'L', protocol: 'udp', address: '192.168.1.76', port: 54000, candidateType: 'host' },
+    { type: 'remote-candidate', id: 'R', protocol: 'udp', address: '192.168.1.20', port: 4000, candidateType: 'host' },
+    { type: 'candidate-pair', id: 'P', localCandidateId: 'L', remoteCandidateId: 'R', nominated: true, state: 'succeeded' },
+    { type: 'transport', selectedCandidatePairId: 'P' },
+  ])
+  assert.match(snapshot.selected ?? '', /192\.168\.1\.76:54000/)
+  assert.match(snapshot.selected ?? '', /192\.168\.1\.20:4000/)
+  const stage = describeIcePath({
+    ice: 'checking',
+    selected: snapshot.selected,
+    local: snapshot.local,
+    remote: snapshot.remote,
+    applyError: null,
+  })
+  assert.match(stage, /^Пара:/)
 })
 
 test('rtp helpers read only audio inbound and outbound reports', () => {

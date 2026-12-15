@@ -103,6 +103,143 @@ export function readOutboundAudio(reports: Iterable<RtpReport>): { packets: numb
   return { packets, bytes }
 }
 
+export type ParsedCandidate = {
+  protocol: string
+  address: string
+  port: string
+  type: string
+  mdns: boolean
+  happ: boolean
+  lan: boolean
+}
+
+export function parseIceCandidate(line: string): ParsedCandidate | null {
+  const match = line.trim().match(/candidate:\S+ \d+ (\S+) \d+ (\S+) (\d+) typ (\S+)/)
+  if (!match) return null
+  const protocol = match[1] ?? ''
+  const address = match[2] ?? ''
+  const port = match[3] ?? ''
+  const type = match[4] ?? ''
+  const mdns = address.endsWith('.local')
+  const happ = address === '172.19.0.1' || address.startsWith('172.19.')
+  return {
+    protocol,
+    address,
+    port,
+    type,
+    mdns,
+    happ,
+    lan: !mdns && !happ && isLanAddress(address),
+  }
+}
+
+function isLanAddress(address: string): boolean {
+  if (address.startsWith('192.168.') || address.startsWith('10.')) return true
+  const match = address.match(/^172\.(\d+)\./)
+  if (!match) return false
+  const second = Number(match[1])
+  return second >= 16 && second <= 31
+}
+
+export function formatCandidate(candidate: ParsedCandidate): string {
+  const marks = [candidate.type, `${candidate.protocol} ${candidate.address}:${candidate.port}`]
+  if (candidate.mdns) marks.push('mdns')
+  if (candidate.happ) marks.push('happ')
+  if (candidate.lan) marks.push('lan')
+  return marks.join(' ')
+}
+
+export function createRemoteCandidateQueue<T>() {
+  const queued: T[] = []
+  let ready = false
+  return {
+    accept(item: T): 'queued' | 'apply' {
+      if (!ready) {
+        queued.push(item)
+        return 'queued'
+      }
+      return 'apply'
+    },
+    flush(): T[] {
+      ready = true
+      return queued.splice(0)
+    },
+  }
+}
+
+export type IceStatRow = {
+  type?: string
+  id?: string
+  address?: string
+  port?: number
+  protocol?: string
+  candidateType?: string
+  selected?: boolean
+  nominated?: boolean
+  state?: string
+  localCandidateId?: string
+  remoteCandidateId?: string
+  selectedCandidatePairId?: string
+}
+
+function candidateFromStat(report: IceStatRow): string | null {
+  if (!report.address || !report.protocol || !report.candidateType || report.port == null) return null
+  const parsed = parseIceCandidate(
+    `candidate:0 1 ${report.protocol} 1 ${report.address} ${report.port} typ ${report.candidateType}`,
+  )
+  return parsed ? formatCandidate(parsed) : null
+}
+
+export function readIceSnapshot(reports: Iterable<IceStatRow>): {
+  local: string[]
+  remote: string[]
+  selected: string | null
+} {
+  const locals = new Map<string, string>()
+  const remotes = new Map<string, string>()
+  const pairs: IceStatRow[] = []
+  let selectedId: string | null = null
+  for (const report of reports) {
+    const text = candidateFromStat(report)
+    if (report.type === 'local-candidate' && report.id && text) locals.set(report.id, text)
+    if (report.type === 'remote-candidate' && report.id && text) remotes.set(report.id, text)
+    if (report.type === 'transport' && report.selectedCandidatePairId) {
+      selectedId = report.selectedCandidatePairId
+    }
+    if (report.type === 'candidate-pair') pairs.push(report)
+  }
+  const pair =
+    pairs.find((item) => item.id === selectedId) ??
+    pairs.find((item) => item.selected || (item.nominated && item.state === 'succeeded'))
+  const local = pair?.localCandidateId ? locals.get(pair.localCandidateId) : undefined
+  const remote = pair?.remoteCandidateId ? remotes.get(pair.remoteCandidateId) : undefined
+  return {
+    local: [...locals.values()],
+    remote: [...remotes.values()],
+    selected: local && remote ? `${local} → ${remote}` : null,
+  }
+}
+
+export function describeIcePath(input: {
+  ice: string | null
+  selected: string | null
+  local: string[]
+  remote: string[]
+  applyError: string | null
+}): string {
+  if (input.applyError) return `addIceCandidate: ${input.applyError}`
+  if (input.selected) return `Пара: ${input.selected}`
+  if (input.remote.length === 0) return 'Удалённые кандидаты ещё не применены.'
+  const hosts = input.local.filter((line) => line.startsWith('host '))
+  const hasLan = hosts.some((line) => line.includes(' lan'))
+  const onlyHidden =
+    hosts.length > 0 && hosts.every((line) => line.includes('mdns') || line.includes('happ'))
+  if ((input.ice === 'checking' || input.ice === 'disconnected') && onlyHidden && !hasLan) {
+    return 'Пара не выбрана. В локальных host нет адреса LAN: только .local или Happ 172.19.0.1.'
+  }
+  return `Пара не выбрана. ICE ${input.ice ?? '—'}. Локальные: ${input.local.join(' | ') || '—'}. Удалённые: ${input.remote.join(' | ') || '—'}.`
+}
+
 export function readInboundAudio(reports: Iterable<RtpReport>): {
   packets: number | null
   bytes: number | null

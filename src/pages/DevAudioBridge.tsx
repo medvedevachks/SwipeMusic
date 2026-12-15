@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { describeReceiver, readInboundAudio, type ReceiverFacts } from '../services/devAudioBridge/audioPath.ts'
+import {
+  createRemoteCandidateQueue,
+  describeIcePath,
+  describeReceiver,
+  formatCandidate,
+  parseIceCandidate,
+  readIceSnapshot,
+  readInboundAudio,
+  type ReceiverFacts,
+} from '../services/devAudioBridge/audioPath.ts'
 
 const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA='
 
@@ -14,6 +23,20 @@ type BridgeState = {
 }
 
 type ConnPhase = 'idle' | 'connecting' | 'connected' | 'webrtc' | 'error'
+
+function waitIceGathering(pc: RTCPeerConnection): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, 4000)
+    const done = () => {
+      if (pc.iceGatheringState !== 'complete') return
+      window.clearTimeout(timer)
+      pc.removeEventListener('icegatheringstatechange', done)
+      resolve()
+    }
+    pc.addEventListener('icegatheringstatechange', done)
+  })
+}
 
 function wsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -41,14 +64,21 @@ export default function DevAudioBridge() {
     bytes: null,
     level: null,
   })
+  const [iceFacts, setIceFacts] = useState({
+    local: [] as string[],
+    remote: [] as string[],
+    selected: null as string | null,
+    applyError: null as string | null,
+  })
 
   const wsRef = useRef<WebSocket | null>(null)
   const pcRef = useRef<RTCPeerConnection | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const pendingIce = useRef<RTCIceCandidateInit[]>([])
+  const pendingIce = useRef(createRemoteCandidateQueue<RTCIceCandidateInit | null>())
+  const signalChain = useRef(Promise.resolve())
 
   const cleanupPeer = useCallback(() => {
-    pendingIce.current = []
+    pendingIce.current = createRemoteCandidateQueue()
     if (pcRef.current) {
       try {
         pcRef.current.close()
@@ -93,9 +123,18 @@ export default function DevAudioBridge() {
     pcRef.current = pc
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate) {
-        send({ type: 'ice', candidate: ev.candidate.toJSON() })
+      if (!ev.candidate) {
+        send({ type: 'ice', candidate: null })
+        return
       }
+      const parsed = parseIceCandidate(ev.candidate.candidate)
+      if (parsed) {
+        const line = formatCandidate(parsed)
+        setIceFacts((prev) =>
+          prev.local.includes(line) ? prev : { ...prev, local: [...prev.local, line] },
+        )
+      }
+      send({ type: 'ice', candidate: ev.candidate.toJSON() })
     }
 
     pc.ontrack = (ev) => {
@@ -166,8 +205,36 @@ export default function DevAudioBridge() {
       level: null,
     })
     disconnect()
+    pendingIce.current = createRemoteCandidateQueue()
+    signalChain.current = Promise.resolve()
+    setIceFacts({ local: [], remote: [], selected: null, applyError: null })
     playSafari()
     setPhase('connecting')
+
+    const applyRemote = async (pc: RTCPeerConnection, candidate: RTCIceCandidateInit | null) => {
+      if (!candidate) {
+        try {
+          await pc.addIceCandidate()
+        } catch {
+          /* конец списка кандидатов */
+        }
+        return
+      }
+      const parsed = parseIceCandidate(typeof candidate.candidate === 'string' ? candidate.candidate : '')
+      try {
+        await pc.addIceCandidate(candidate)
+        if (!parsed) return
+        const line = formatCandidate(parsed)
+        setIceFacts((prev) =>
+          prev.remote.includes(line) ? prev : { ...prev, remote: [...prev.remote, line] },
+        )
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'ICE failed'
+        if (!/duplicate|already/i.test(message)) {
+          setIceFacts((prev) => ({ ...prev, applyError: message }))
+        }
+      }
+    }
 
     const ws = new WebSocket(wsUrl())
     wsRef.current = ws
@@ -176,62 +243,58 @@ export default function DevAudioBridge() {
       ws.send(JSON.stringify({ type: 'hello', role: 'viewer' }))
     }
 
-    ws.onmessage = async (ev) => {
-      let msg: Record<string, unknown>
-      try {
-        msg = JSON.parse(String(ev.data)) as Record<string, unknown>
-      } catch {
-        return
-      }
-
-      if (msg.type === 'registered' || msg.type === 'hello-ack' || msg.type === 'state') {
-        if (msg.state && typeof msg.state === 'object') {
-          setState(msg.state as BridgeState)
-        }
-        if (msg.type === 'registered') {
-          setPhase('connected')
-        }
-        return
-      }
-
-      if (msg.type === 'offer' && msg.sdp) {
-        const pc = ensurePeer()
-        await pc.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit)
-        for (const candidate of pendingIce.current) {
-          await pc.addIceCandidate(candidate)
-        }
-        pendingIce.current = []
-        const answer = await pc.createAnswer()
-        await pc.setLocalDescription(answer)
-        send({ type: 'answer', sdp: pc.localDescription })
-
-        const receiver = pc.getReceivers().find((r) => r.track?.kind === 'audio')
-        const params = receiver?.getParameters?.()
-        const codec = params?.codecs?.[0]?.mimeType
-        if (codec) {
-          setCodecHint(codec)
-        }
-        return
-      }
-
-      if (msg.type === 'ice' && msg.candidate) {
-        const candidate = msg.candidate as RTCIceCandidateInit
-        if (!pcRef.current || !pcRef.current.remoteDescription) {
-          pendingIce.current.push(candidate)
+    ws.onmessage = (ev) => {
+      signalChain.current = signalChain.current.then(async () => {
+        let msg: Record<string, unknown>
+        try {
+          msg = JSON.parse(String(ev.data)) as Record<string, unknown>
+        } catch {
           return
         }
-        try {
-          await pcRef.current.addIceCandidate(candidate)
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'ICE failed')
-        }
-        return
-      }
 
-      if (msg.type === 'error') {
-        setError(String(msg.error ?? 'error'))
-        setPhase('error')
-      }
+        if (msg.type === 'registered' || msg.type === 'hello-ack' || msg.type === 'state') {
+          if (msg.state && typeof msg.state === 'object') {
+            setState(msg.state as BridgeState)
+          }
+          if (msg.type === 'registered') {
+            setPhase('connected')
+          }
+          return
+        }
+
+        if (msg.type === 'offer' && msg.sdp) {
+          const pc = ensurePeer()
+          await pc.setRemoteDescription(msg.sdp as RTCSessionDescriptionInit)
+          for (const candidate of pendingIce.current.flush()) {
+            await applyRemote(pc, candidate)
+          }
+          const answer = await pc.createAnswer()
+          await pc.setLocalDescription(answer)
+          await waitIceGathering(pc)
+          send({ type: 'answer', sdp: pc.localDescription })
+
+          const receiver = pc.getReceivers().find((r) => r.track?.kind === 'audio')
+          const params = receiver?.getParameters?.()
+          const codec = params?.codecs?.[0]?.mimeType
+          if (codec) {
+            setCodecHint(codec)
+          }
+          return
+        }
+
+        if (msg.type === 'ice') {
+          const candidate = (msg.candidate ?? null) as RTCIceCandidateInit | null
+          if (pendingIce.current.accept(candidate) === 'queued') return
+          const pc = pcRef.current
+          if (pc) await applyRemote(pc, candidate)
+          return
+        }
+
+        if (msg.type === 'error') {
+          setError(String(msg.error ?? 'error'))
+          setPhase('error')
+        }
+      })
     }
 
     ws.onerror = () => {
@@ -266,12 +329,19 @@ export default function DevAudioBridge() {
           rows.push(report as (typeof rows)[number])
         })
         const inbound = readInboundAudio(rows)
+        const ice = readIceSnapshot(rows)
         setHear((prev) => ({
           ...prev,
           ...inbound,
           ice: pc.iceConnectionState,
           connection: pc.connectionState,
           paused: el ? el.paused : prev.paused,
+        }))
+        setIceFacts((prev) => ({
+          ...prev,
+          selected: ice.selected,
+          local: prev.local.length > 0 ? prev.local : ice.local,
+          remote: prev.remote.length > 0 ? prev.remote : ice.remote,
         }))
       }).catch(() => undefined)
     }, 1000)
@@ -350,6 +420,17 @@ export default function DevAudioBridge() {
 
       <audio ref={audioRef} autoPlay playsInline controls className="w-full" />
       <p className="text-sm">{describeReceiver(hear)}</p>
+      <p className="text-sm">
+        {describeIcePath({
+          ice: hear.ice,
+          selected: iceFacts.selected,
+          local: iceFacts.local,
+          remote: iceFacts.remote,
+          applyError: iceFacts.applyError,
+        })}
+      </p>
+      <p className="break-words text-sm">Локальные: {iceFacts.local.join(' | ') || '—'}</p>
+      <p className="break-words text-sm">Удалённые: {iceFacts.remote.join(' | ') || '—'}</p>
 
       <div className="grid grid-cols-2 gap-2 text-sm">
         <div>WS: {phase}</div>

@@ -30,6 +30,7 @@
   <video id="preview" muted playsinline></video>
   <div id="source">Захвачено: ещё нет.</div>
   <div id="meter">Уровень: —. outbound-rtp: —.</div>
+  <div id="ice">ICE: кандидаты ещё не собраны.</div>
   <div id="status">Ожидание.</div>
   <script>
     const SIGNAL_FLOOR = 0.01
@@ -37,6 +38,7 @@
     const token = __BRIDGE_TOKEN_JSON__
     const sourceEl = document.querySelector('#source')
     const meterEl = document.querySelector('#meter')
+    const iceEl = document.querySelector('#ice')
     const statusEl = document.querySelector('#status')
     const preview = document.querySelector('#preview')
     let tone = null
@@ -51,6 +53,66 @@
     let iceState = null
     let connectionState = null
     let publishedTrack = null
+    let remoteReady = false
+    const remoteQueue = []
+    const sentLines = []
+    const gotLines = []
+    let iceApplyError = ''
+    let selectedPair = ''
+
+    function parseIceCandidate(line) {
+      const match = String(line || '').trim().match(/candidate:\S+ \d+ (\S+) \d+ (\S+) (\d+) typ (\S+)/)
+      if (!match) return null
+      const address = match[2]
+      const mdns = address.endsWith('.local')
+      const happ = address === '172.19.0.1' || address.startsWith('172.19.')
+      const lan = !mdns && !happ && (address.startsWith('192.168.') || address.startsWith('10.') || /^172\.(1[6-9]|2\d|3[0-1])\./.test(address))
+      return { protocol: match[1], address, port: match[3], type: match[4], mdns, happ, lan }
+    }
+
+    function formatCandidate(candidate) {
+      const marks = [candidate.type, candidate.protocol + ' ' + candidate.address + ':' + candidate.port]
+      if (candidate.mdns) marks.push('mdns')
+      if (candidate.happ) marks.push('happ')
+      if (candidate.lan) marks.push('lan')
+      return marks.join(' ')
+    }
+
+    function rememberLine(list, line) {
+      const parsed = parseIceCandidate(line)
+      if (!parsed) return
+      const text = formatCandidate(parsed)
+      if (!list.includes(text)) list.push(text)
+    }
+
+    function waitGathering(peer) {
+      if (peer.iceGatheringState === 'complete') return Promise.resolve()
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, 4000)
+        const done = () => {
+          if (peer.iceGatheringState !== 'complete') return
+          clearTimeout(timer)
+          peer.removeEventListener('icegatheringstatechange', done)
+          resolve()
+        }
+        peer.addEventListener('icegatheringstatechange', done)
+      })
+    }
+
+    async function applyRemote(candidate) {
+      if (!pc) return
+      if (!candidate) {
+        try { await pc.addIceCandidate() } catch { /* конец списка */ }
+        return
+      }
+      rememberLine(gotLines, candidate.candidate)
+      try {
+        await pc.addIceCandidate(candidate)
+      } catch (error) {
+        const message = error && error.message ? error.message : String(error)
+        if (!/duplicate|already/i.test(message)) iceApplyError = message
+      }
+    }
 
     function captureSource(surface, audioLabel, videoLabel) {
       const name = audioLabel || videoLabel || 'без имени'
@@ -83,6 +145,19 @@
       meterEl.textContent = 'Уровень захвата: ' + (level == null ? '—' : level.toFixed(4))
         + '. outbound-rtp: пакетов ' + (packets ?? '—') + ', байт ' + (bytes ?? '—')
         + '. ICE ' + (iceState ?? '—') + ', connection ' + (connectionState ?? '—') + '.'
+      const hosts = sentLines.filter((line) => line.startsWith('host '))
+      const hasLan = hosts.some((line) => line.includes(' lan'))
+      const onlyHidden = hosts.length > 0 && hosts.every((line) => line.includes('mdns') || line.includes('happ'))
+      if (iceApplyError) iceEl.textContent = 'addIceCandidate: ' + iceApplyError
+      else if (selectedPair) iceEl.textContent = 'Пара: ' + selectedPair
+      else if (gotLines.length === 0) iceEl.textContent = 'Удалённые кандидаты ещё не применены.'
+      else if ((iceState === 'checking' || iceState === 'disconnected') && onlyHidden && !hasLan) {
+        iceEl.textContent = 'Пара не выбрана. В локальных host нет адреса LAN: только .local или Happ 172.19.0.1.'
+      } else {
+        iceEl.textContent = 'Пара не выбрана. ICE ' + (iceState ?? '—')
+          + '. Локальные: ' + (sentLines.join(' | ') || '—')
+          + '. Удалённые: ' + (gotLines.join(' | ') || '—') + '.'
+      }
       if (publishedTrack) note(describePublisher(surface))
     }
 
@@ -171,13 +246,29 @@
         connectionState = peer.connectionState
         try {
           const stats = await peer.getStats()
+          const locals = new Map()
+          const remotes = new Map()
+          const pairs = []
+          let selectedId = ''
           stats.forEach((report) => {
             const row = report
-            if (row.type !== 'outbound-rtp') return
-            if (row.kind !== 'audio' && row.mediaType !== 'audio') return
-            if (typeof row.packetsSent === 'number') packets = row.packetsSent
-            if (typeof row.bytesSent === 'number') bytes = row.bytesSent
+            if (row.type === 'outbound-rtp' && (row.kind === 'audio' || row.mediaType === 'audio')) {
+              if (typeof row.packetsSent === 'number') packets = row.packetsSent
+              if (typeof row.bytesSent === 'number') bytes = row.bytesSent
+            }
+            if ((row.type === 'local-candidate' || row.type === 'remote-candidate') && row.address && row.protocol && row.candidateType && row.port != null) {
+              const parsed = parseIceCandidate('candidate:0 1 ' + row.protocol + ' 1 ' + row.address + ' ' + row.port + ' typ ' + row.candidateType)
+              const text = parsed ? formatCandidate(parsed) : ''
+              if (row.type === 'local-candidate') locals.set(row.id, text)
+              else remotes.set(row.id, text)
+            }
+            if (row.type === 'transport' && row.selectedCandidatePairId) selectedId = row.selectedCandidatePairId
+            if (row.type === 'candidate-pair') pairs.push(row)
           })
+          const pair = pairs.find((item) => item.id === selectedId) || pairs.find((item) => item.selected || (item.nominated && item.state === 'succeeded'))
+          const localText = pair ? locals.get(pair.localCandidateId) : ''
+          const remoteText = pair ? remotes.get(pair.remoteCandidateId) : ''
+          selectedPair = localText && remoteText ? localText + ' → ' + remoteText : ''
         } catch { /* ignore */ }
         paint(surface)
       }, 1000)
@@ -196,7 +287,11 @@
       ws = new WebSocket(signalUrl, [proto])
       const ice = { host: 0, srflx: 0, mdns: 0 }
       ws.onopen = () => send({ type: 'hello', role: 'publisher' })
-      ws.onmessage = async (ev) => {
+      let chain = Promise.resolve()
+      ws.onmessage = (ev) => {
+        chain = chain.then(() => handleSignal(ev))
+      }
+      async function handleSignal(ev) {
         let msg
         try { msg = JSON.parse(String(ev.data)) } catch { return }
         if (msg.type === 'registered') {
@@ -206,6 +301,12 @@
         if (msg.type === 'viewer-ready') {
           if (pc) pc.close()
           if (statsTimer) clearInterval(statsTimer)
+          remoteReady = false
+          remoteQueue.length = 0
+          sentLines.length = 0
+          gotLines.length = 0
+          iceApplyError = ''
+          selectedPair = ''
           pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] })
           pc.addTrack(track, new MediaStream([track]))
           pc.oniceconnectionstatechange = () => {
@@ -217,16 +318,17 @@
             paint(surface)
           }
           pc.onicecandidate = (event) => {
-            if (!event.candidate) return
-            const line = event.candidate.candidate || ''
-            if (line.includes(' typ host')) ice.host += 1
-            if (line.includes(' typ srflx')) ice.srflx += 1
-            if (line.includes('.local')) ice.mdns += 1
+            if (!event.candidate) {
+              send({ type: 'ice', candidate: null })
+              return
+            }
+            rememberLine(sentLines, event.candidate.candidate)
             send({ type: 'ice', candidate: event.candidate.toJSON() })
-            note('ICE кандидаты host=' + ice.host + ' srflx=' + ice.srflx + ' mdns=' + ice.mdns + '. Это счётчик, не вывод о тишине.')
+            paint(surface)
           }
           const offer = await pc.createOffer()
           await pc.setLocalDescription(offer)
+          await waitGathering(pc)
           send({ type: 'offer', sdp: pc.localDescription })
           watchStats(pc, surface)
           syncAudioState()
@@ -234,10 +336,20 @@
         }
         if (msg.type === 'answer' && pc) {
           await pc.setRemoteDescription(msg.sdp)
+          remoteReady = true
+          const batch = remoteQueue.splice(0)
+          for (const candidate of batch) await applyRemote(candidate)
+          paint(surface)
           return
         }
-        if (msg.type === 'ice' && pc && msg.candidate) {
-          try { await pc.addIceCandidate(msg.candidate) } catch { /* ignore */ }
+        if (msg.type === 'ice' && pc) {
+          if (!remoteReady) {
+            remoteQueue.push(msg.candidate ?? null)
+            paint(surface)
+            return
+          }
+          await applyRemote(msg.candidate ?? null)
+          paint(surface)
         }
       }
       ws.onerror = () => note('WebSocket моста не открылся. Проверьте, что auth-сервер слушает 127.0.0.1 и секрет задан.')
