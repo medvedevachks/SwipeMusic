@@ -364,19 +364,23 @@ export default function DevAudioBridge() {
         playbackAfter?: boolean
         playerInfoAfter?: string | null
         hits?: Array<{ title: string; artist: string; externalId: string; pageUrl: string }>
+        message?: string
       }
       if (json.after) {
         setBotView(json.after)
       } else if (json.playerInfoAfter !== undefined) {
         setBotView({ playing: json.playbackAfter === true, playerInfo: json.playerInfoAfter })
       }
-      if (Array.isArray(json.hits)) {
+      if (op === 'search' && (!res.ok || json.ok === false)) {
+        setHits(Array.isArray(json.hits) ? json.hits : [])
+      } else if (Array.isArray(json.hits)) {
         setHits(json.hits)
       }
       if (!res.ok || json.ok === false) {
-        setError(json.error ?? `bot ${res.status}`)
+        setError(json.message || json.error || `bot ${res.status}`)
       }
     } catch (err) {
+      if (op === 'search') setHits([])
       setError(err instanceof Error ? err.message : 'bot failed')
     } finally {
       setBotBusy(null)

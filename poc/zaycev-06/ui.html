@@ -50,6 +50,12 @@
       document.querySelector('#search').onclick = async () => {
         const result = await command({ op: 'search', query: document.querySelector('#query').value })
         hits.innerHTML = ''
+        if (result.ok === false) {
+          const note = document.createElement('li')
+          note.textContent = result.message || result.error || 'Поиск не обновил результаты'
+          hits.append(note)
+          return
+        }
         for (const hit of result.hits || []) {
           const item = document.createElement('li')
           const open = document.createElement('button')

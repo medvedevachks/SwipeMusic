@@ -4,6 +4,12 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { playerMatchesHit } from './playTarget.mjs'
 import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
+import {
+  classifySearchSnapshot,
+  queryFromSearchUrl,
+  searchFailureMessage,
+  searchRequestUrl,
+} from './searchFreshness.mjs'
 const ROOT = dirname(fileURLToPath(import.meta.url))
 const PROFILE = join(ROOT, '.chrome-profile')
 const ARTIFACTS = join(ROOT, 'artifacts')
@@ -64,13 +70,49 @@ const READ_STATE_JS = `(() => {
   }
 })()`
 
+export function readSearchDocument() {
+  const mark = document.documentElement?.dataset?.swipeSearch || ''
+  const input = document.querySelector('input[name="query_search"]')
+  const inputValue = input ? String(input.value || '').trim() : ''
+  const links = [...document.querySelectorAll('a[data-qa="track-link"]')].filter(
+    (link) => !link.closest('[data-qa="player"], [data-qa="player-info"]'),
+  )
+  const seen = new Set()
+  const hits = []
+  for (const link of links) {
+    const href = link.getAttribute('href') || ''
+    const match = href.match(/^\/pages\/(\d+)\/(\d+)\.shtml$/)
+    if (!match || seen.has(href)) continue
+    seen.add(href)
+    const card = link.closest('li') || link.parentElement
+    const artist = card?.querySelector('a[data-qa="artist-link"]')?.textContent?.trim() || ''
+    const title = link.textContent?.trim() || ''
+    if (!title || !artist) continue
+    const durationLabel = card?.querySelector('[data-qa="track-duration"]')?.textContent?.trim() || null
+    const coverUrl = card?.querySelector('img')?.currentSrc || card?.querySelector('img')?.src || null
+    hits.push({
+      externalId: `${match[1]}/${match[2]}`,
+      title,
+      artist,
+      pagePath: href,
+      pageUrl: `https://zaycev.net${href}`,
+      durationLabel,
+      coverUrl,
+    })
+  }
+  return { mark, inputValue, hits }
+}
+
 export class ZaycevBrowser {
   constructor(options = {}) {
     this.context = null
     this.page = null
+    this.searchPage = null
     this.lastError = null
     this.lastHits = []
     this.artifactDir = options.artifactDir ?? ARTIFACTS
+    this.searchTimeoutMs = options.searchTimeoutMs ?? 20000
+    this.searchPollMs = options.searchPollMs ?? 200
   }
 
   async start() {
@@ -85,6 +127,7 @@ export class ZaycevBrowser {
       viewport: { width: 1400, height: 900 },
       locale: 'ru-RU',
     })
+    this.searchPage = null
     this.page = this.context.pages()[0] ?? (await this.context.newPage())
     await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
     await this.dismissOverlays()
@@ -95,6 +138,7 @@ export class ZaycevBrowser {
     await this.context?.close().catch(() => undefined)
     this.context = null
     this.page = null
+    this.searchPage = null
   }
 
   async dismissOverlays() {
@@ -174,80 +218,161 @@ export class ZaycevBrowser {
   }
 
   async search(query) {
-    const page = await this.ensure()
-    const q = query.trim()
+    const q = String(query ?? '').trim()
     if (!q) {
-      return { ok: false, error: 'EMPTY_QUERY', hits: [] }
+      this.lastHits = []
+      return { ok: false, error: 'EMPTY_QUERY', message: searchFailureMessage('EMPTY_QUERY'), hits: [], query: '' }
     }
-    const before = await this.readState()
-    let via = 'navigation'
-    const box = await this.findSearchBox()
-    if (before.playing && box) {
-      await box.fill(q)
-      await box.press('Enter')
-      via = 'in-page'
-      await page.waitForSelector('a[data-qa="track-link"]', { timeout: 20000 }).catch(() => undefined)
-    } else {
-      const url = `https://zaycev.net/search?query_search=${encodeURIComponent(q)}&type=all`
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 })
-      await page.waitForSelector('a[data-qa="track-link"]', { timeout: 20000 }).catch(() => undefined)
-    }
-    await this.dismissOverlays()
-    const hits = await page.evaluate(() => {
-      const links = [...document.querySelectorAll('a[data-qa="track-link"]')]
-      const seen = new Set()
-      const rows = []
-      for (const link of links) {
-        const href = link.getAttribute('href') || ''
-        const match = href.match(/^\/pages\/(\d+)\/(\d+)\.shtml$/)
-        if (!match || seen.has(href)) continue
-        seen.add(href)
-        const card = link.closest('li') || link.parentElement
-        const artist = card?.querySelector('a[data-qa="artist-link"]')?.textContent?.trim() || ''
-        const title = link.textContent?.trim() || ''
-        if (!title || !artist) continue
-        const durationLabel = card?.querySelector('[data-qa="track-duration"]')?.textContent?.trim() || null
-        const coverUrl = card?.querySelector('img')?.currentSrc || card?.querySelector('img')?.src || null
-        rows.push({
-          externalId: `${match[1]}/${match[2]}`,
-          title,
-          artist,
-          pagePath: href,
-          pageUrl: `https://zaycev.net${href}`,
-          durationLabel,
-          coverUrl,
-        })
+    let before = { playing: false, playerInfo: null }
+    try {
+      const player = await this.ensure()
+      before = await this.readState()
+      const searchPage = await this.openSearchTab()
+      const previousView = await this.readSearchView(searchPage)
+      const previous = {
+        query: queryFromSearchUrl(searchPage.url()),
+        hitIds: previousView.hits.map((hit) => hit.externalId),
       }
-      return rows
-    })
-    await this.screenshot('search.png')
-    const after = await this.readState()
-    this.lastHits = hits
-    return {
-      ok: hits.length > 0,
-      query: q,
-      url: page.url(),
-      via,
-      hits,
-      playbackBefore: before.playing === true,
-      playbackAfter: after.playing === true,
-      playerInfoBefore: before.playerInfo ?? null,
-      playerInfoAfter: after.playerInfo ?? null,
+      const token = `swipe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+      await searchPage
+        .evaluate((value) => {
+          document.documentElement.dataset.swipeSearch = value
+        }, token)
+        .catch(() => undefined)
+      let landed
+      try {
+        await searchPage.goto(searchRequestUrl(q), { waitUntil: 'domcontentloaded', timeout: 45000 })
+        landed = await this.waitForFreshHits(searchPage, q, previous, token)
+      } catch (error) {
+        landed = {
+          ok: false,
+          error: 'SEARCH_FAILED',
+          hits: [],
+          url: searchPage.url(),
+          message: error instanceof Error ? error.message : searchFailureMessage('SEARCH_FAILED'),
+        }
+      }
+      const after = await this.readState()
+      const playback = {
+        query: q,
+        url: landed.url || searchPage.url(),
+        via: 'search-tab',
+        playbackBefore: before.playing === true,
+        playbackAfter: after.playing === true,
+        playerInfoBefore: before.playerInfo ?? null,
+        playerInfoAfter: after.playerInfo ?? null,
+      }
+      if (!landed.ok) {
+        this.lastHits = []
+        return {
+          ok: false,
+          error: landed.error,
+          message: landed.message || searchFailureMessage(landed.error),
+          hits: [],
+          ...playback,
+        }
+      }
+      await searchPage
+        .screenshot({ path: join(this.artifactDir, 'search.png'), fullPage: false })
+        .catch(() => undefined)
+      this.lastHits = landed.hits
+      await player.bringToFront?.().catch(() => undefined)
+      return { ok: true, hits: landed.hits, ...playback }
+    } catch (error) {
+      this.lastHits = []
+      return {
+        ok: false,
+        error: 'SEARCH_FAILED',
+        message: error instanceof Error ? error.message : searchFailureMessage('SEARCH_FAILED'),
+        hits: [],
+        query: q,
+        via: 'search-tab',
+        playbackBefore: before.playing === true,
+        playbackAfter: before.playing === true,
+        playerInfoBefore: before.playerInfo ?? null,
+        playerInfoAfter: before.playerInfo ?? null,
+      }
+    } finally {
+      await this.page?.bringToFront?.().catch(() => undefined)
     }
   }
 
-  async findSearchBox() {
-    const page = this.page
-    if (!page) return null
-    const named = page.locator(
-      'input[name="query_search"], input[type="search"], input[placeholder*="Поиск"], input[placeholder*="поиск"]',
-    )
-    const count = await named.count()
-    for (let index = 0; index < count; index += 1) {
-      const box = named.nth(index)
-      if (await box.isVisible().catch(() => false)) return box
+  async openSearchTab() {
+    const player = await this.ensure()
+    if (!this.searchPage || this.searchPage.isClosed()) {
+      if (!this.context) {
+        throw new Error('BROWSER_OFFLINE')
+      }
+      this.searchPage = await this.context.newPage()
     }
-    return null
+    await player.bringToFront?.().catch(() => undefined)
+    return this.searchPage
+  }
+
+  async readSearchView(page) {
+    try {
+      const view = await page.evaluate(readSearchDocument)
+      return {
+        mark: typeof view?.mark === 'string' ? view.mark : '',
+        inputValue: typeof view?.inputValue === 'string' ? view.inputValue : '',
+        hits: Array.isArray(view?.hits) ? view.hits : [],
+      }
+    } catch {
+      return { mark: 'unread', inputValue: '', hits: [] }
+    }
+  }
+
+  async waitForFreshHits(page, query, previous, token) {
+    const pollMs = Math.max(1, this.searchPollMs)
+    const maxPolls = Math.max(1, Math.ceil(this.searchTimeoutMs / pollMs))
+    let last = {
+      url: page.url(),
+      hitIds: [],
+      inputValue: '',
+      marked: true,
+      hits: [],
+    }
+    for (let poll = 0; poll < maxPolls; poll += 1) {
+      const view = await this.readSearchView(page)
+      last = {
+        url: page.url(),
+        hitIds: view.hits.map((hit) => hit.externalId),
+        inputValue: view.inputValue,
+        marked: view.mark === token || view.mark === 'unread',
+        hits: view.hits,
+      }
+      const verdict = classifySearchSnapshot({
+        query,
+        url: last.url,
+        hitIds: last.hitIds,
+        inputValue: last.inputValue,
+        previous,
+        marked: last.marked,
+        settled: false,
+      })
+      if (verdict.ok) {
+        return { ok: true, hits: last.hits, url: last.url }
+      }
+      if (poll < maxPolls - 1) {
+        await page.waitForTimeout(pollMs)
+      }
+    }
+    const verdict = classifySearchSnapshot({
+      query,
+      url: last.url,
+      hitIds: last.hitIds,
+      inputValue: last.inputValue,
+      previous,
+      marked: last.marked,
+      settled: true,
+    })
+    return {
+      ok: false,
+      error: verdict.error ?? 'SEARCH_FAILED',
+      hits: [],
+      url: last.url,
+      message: searchFailureMessage(verdict.error ?? 'SEARCH_FAILED'),
+    }
   }
 
   async openTrack(hit) {

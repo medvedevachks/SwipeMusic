@@ -62,6 +62,13 @@
     }
     document.querySelector('#search').addEventListener('click', async () => {
       const json = await command({ op: 'search', query: document.querySelector('#query').value })
+      if (json.ok === false) {
+        showHits([])
+        const note = document.createElement('li')
+        note.textContent = json.message || json.error || 'Поиск не обновил результаты'
+        hits.append(note)
+        return
+      }
       showHits(json.hits)
     })
     document.querySelector('#pause').addEventListener('click', () => command({ op: 'pause' }))
