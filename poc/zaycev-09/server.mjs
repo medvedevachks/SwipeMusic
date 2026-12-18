@@ -60,7 +60,46 @@ function publicBody(body) {
   const copy = { ...body }
   delete copy.publisherToken
   delete copy.captureTitle
+  delete copy.userId
+  delete copy.sessions
   return copy
+}
+
+export async function waitForPublisher(token, options = {}) {
+  if (typeof token !== 'string' || token.length < 16) return null
+  const fetchImpl = options.fetchImpl ?? fetch
+  const authHttp = (options.authHttp ?? process.env.SWIPE_AUTH_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+  const deadline = Date.now() + (options.timeoutMs ?? 10_000)
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetchImpl(`${authHttp}/api/dev/audio-bridge/status`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (response.ok) {
+        const body = await response.json()
+        if (body?.state?.publisherConnected === true) return body.state
+      }
+    } catch {
+      /* Мост ещё не отвечает. */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+  return null
+}
+
+async function releaseHub(userId) {
+  const bridgeToken = process.env.SWIPE_DEV_AUDIO_BRIDGE_TOKEN?.trim() ?? ''
+  if (bridgeToken.length < 16 || typeof userId !== 'string' || userId.length === 0) return
+  const authHttp = (process.env.SWIPE_AUTH_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
+  await fetch(`${authHttp}/api/dev/audio-bridge/release`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${bridgeToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ userId }),
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined)
 }
 
 export function createZaycev09Server(options) {
@@ -74,6 +113,7 @@ export function createZaycev09Server(options) {
     createId: () => crypto.randomUUID(),
     captureTitle: captureTitleForSession,
     workerFactory: (session) => options.workerFactory(session, secrets),
+    releaseUser: (userId) => options.releaseUser?.(userId) ?? releaseHub(userId),
   })
 
   const server = createServer(async (req, res) => {
@@ -146,7 +186,7 @@ export function createZaycev09Server(options) {
         return
       }
       if (body.op === 'start' || body.op === 'state') {
-        send(res, 200, publicBody({ ok: true, ...opened.session, sessions: manager.snapshot() }))
+        send(res, 200, publicBody({ ok: true, session: opened.session }))
         return
       }
       const result = await manager.command(userId, body.op, body)
@@ -165,7 +205,7 @@ export function createZaycev09Server(options) {
   return { server, manager }
 }
 
-async function chromeWorkerFactory(session, secrets) {
+export async function chromeWorkerFactory(session, secrets) {
   const { ZaycevBrowser } = await import('../zaycev-06/bot.mjs')
   const secret = secrets?.get(session.userId)
   if (secret) secret.sessionId = session.id
@@ -174,13 +214,33 @@ async function chromeWorkerFactory(session, secrets) {
     profileDir,
     artifactDir: join(ARTIFACTS, session.id),
     captureTitle: secret?.captureTitle || session.captureTitle,
+    homeUrl: process.env.ZAYCEV_09_HOME || undefined,
   })
   const port = Number(process.env.ZAYCEV_09_PORT ?? 8798)
   return {
+    onCrash(handler) {
+      bot.watchCrash(handler)
+    },
+    async listening() {
+      const state = await bot.readState()
+      return state?.playing === true && state.connected !== false
+    },
     async start() {
       const started = await bot.start()
       const captured = await bot.autoCapture(`http://127.0.0.1:${port}/capture?session=${session.id}`)
-      return { started, captured }
+      if (!captured.ok) throw new Error(captured.error || 'CAPTURE_UNCONFIRMED')
+      const publisher = await waitForPublisher(secret?.publisherToken)
+      if (!publisher?.publisherConnected) throw new Error('PUBLISHER_OFFLINE')
+      return {
+        started,
+        capture: {
+          audioTracks: captured.report?.audioTracks ?? 0,
+          surface: captured.report?.surface ?? null,
+          suppressLocalAudioPlayback: captured.report?.suppressLocalAudioPlayback ?? null,
+          publisherConnected: true,
+          packetsSent: captured.report?.packetsSent ?? null,
+        },
+      }
     },
     async command(op, payload) {
       if (op === 'play') return bot.playHit(payload?.hit)

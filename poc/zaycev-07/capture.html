@@ -70,6 +70,18 @@
     let iceApplyError = ''
     let selectedPair = ''
     const pairLines = []
+    window.__swipeCapture = {
+      audioTracks: 0,
+      surface: null,
+      suppressLocalAudioPlayback: null,
+      publisherConnected: false,
+      packetsSent: null,
+      level: null,
+      error: null,
+    }
+    function markCapture(patch) {
+      Object.assign(window.__swipeCapture, patch)
+    }
 
     function parseIceCandidate(line) {
       const match = String(line || '').trim().match(/candidate:\S+ \d+ (\S+) \d+ (\S+) (\d+) typ (\S+)/)
@@ -232,6 +244,7 @@
         let sum = 0
         for (const value of bins) sum += value * value
         level = Math.sqrt(sum / bins.length)
+        markCapture({ level })
         const state = level >= SIGNAL_FLOOR ? 'playing' : 'idle'
         if (state !== lastState) {
           lastState = state
@@ -278,12 +291,14 @@
             pairLines.push((item.state || 'unknown') + ' ' + from + ' → ' + to)
           }
         } catch { /* ignore */ }
+        markCapture({ packetsSent: packets, level })
         paint(surface)
       }, 1000)
     }
 
     async function publish(track, surface) {
       if (!token || token.length < 16) {
+        markCapture({ error: 'PUBLISHER_TOKEN_REQUIRED', publisherConnected: false })
         note('Нет SWIPE_DEV_AUDIO_BRIDGE_TOKEN (нужно от 16 символов) в процессе стенда.')
         return
       }
@@ -302,6 +317,7 @@
         let msg
         try { msg = JSON.parse(String(ev.data)) } catch { return }
         if (msg.type === 'registered') {
+          markCapture({ publisherConnected: true, error: null })
           note('Издатель подключён к мосту. Если зритель уже на iPhone, сейчас уйдёт offer.')
           return
         }
@@ -388,6 +404,8 @@
         if (preferCurrent) options.preferCurrentTab = true
         stream = await navigator.mediaDevices.getDisplayMedia(options)
       } catch (error) {
+        const name = error && error.name ? error.name : 'CAPTURE_FAILED'
+        markCapture({ error: name, audioTracks: 0, publisherConnected: false })
         note('Chrome не выдал поток: ' + (error && error.name ? error.name + ' — ' + error.message : error))
         return
       }
@@ -395,6 +413,7 @@
       const videoTracks = stream.getVideoTracks()
       if (audioTracks.length === 0) {
         for (const track of stream.getTracks()) track.stop()
+        markCapture({ error: 'CAPTURE_NO_AUDIO', audioTracks: 0, publisherConnected: false })
         sourceEl.textContent = 'Захвачено: звуковой дорожки нет.'
         note('В окне Chrome не включён звук вкладки. Нажмите кнопку ещё раз и поставьте галочку «Поделиться звуком вкладки».')
         return
@@ -410,6 +429,12 @@
       }
       const video = videoTracks[0] || null
       const surface = video && video.getSettings ? video.getSettings().displaySurface || null : null
+      markCapture({
+        audioTracks: audioTracks.length,
+        surface,
+        suppressLocalAudioPlayback: playback === true ? true : playback === false ? false : null,
+        error: null,
+      })
       sourceEl.textContent = captureSource(surface, audio.label, video ? video.label : null)
       if (video) {
         preview.srcObject = new MediaStream([video])

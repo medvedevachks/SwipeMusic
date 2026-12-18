@@ -16,6 +16,8 @@ const ALLOWED_OPS = new Set([
   'previous',
   'seek',
   'open-capture',
+  'start',
+  'stop',
 ])
 
 export type ZaycevStandProxyContext = {
@@ -60,6 +62,19 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown> |
   } catch {
     return { error: 'BAD_JSON' }
   }
+}
+
+function sessionState(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const state = (value as { state?: unknown }).state
+  return typeof state === 'string' ? state : null
+}
+
+export function standSessionEnded(body: Record<string, unknown>): boolean {
+  if (body.stopped === true) return true
+  const state = sessionState(body) ?? sessionState(body.session)
+  if (state === 'stopped' || state === 'failed') return true
+  return body.error === 'RESTART_LIMIT' || body.error === 'RESTART_FAILED'
 }
 
 function commandBody(input: Record<string, unknown>): { ok: true; body: Record<string, unknown> } | { ok: false; error: string } {
@@ -162,7 +177,7 @@ export async function handleZaycevStandProxy(
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(forwarded),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(90_000),
     })
   } catch {
     sendJson(res, 502, { error: 'STAND_OFFLINE' })
@@ -175,6 +190,9 @@ export async function handleZaycevStandProxy(
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       delete parsed.publisherToken
       delete parsed.captureTitle
+      delete parsed.userId
+      delete parsed.sessions
+      if (standSessionEnded(parsed)) context.bridges?.close(session.userId)
       text = JSON.stringify(parsed)
     }
   } catch {

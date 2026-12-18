@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { choosePlayControl, playerMatchesHit, summarizePlayControls } from './playTarget.mjs'
 import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
-import { captureLaunchArgs } from '../zaycev-09/captureLaunch.mjs'
+import { captureConfirmed, captureLaunchArgs } from '../zaycev-09/captureLaunch.mjs'
 import {
   classifySearchSnapshot,
   queryFromSearchUrl,
@@ -117,6 +117,19 @@ export class ZaycevBrowser {
     this.homeUrl = options.homeUrl ?? 'https://zaycev.net/'
     this.searchTimeoutMs = options.searchTimeoutMs ?? 20000
     this.searchPollMs = options.searchPollMs ?? 200
+    this.intentionalStop = false
+    this.crashHandler = null
+  }
+
+  watchCrash(handler) {
+    this.crashHandler = handler
+  }
+
+  noteCrash(reason) {
+    if (this.intentionalStop) return
+    const handler = this.crashHandler
+    this.crashHandler = null
+    if (handler) handler(reason)
   }
 
   pageClosed() {
@@ -164,6 +177,7 @@ export class ZaycevBrowser {
     if (reopened) return reopened
     mkdirSync(this.profileDir, { recursive: true })
     mkdirSync(this.artifactDir, { recursive: true })
+    this.intentionalStop = false
     this.context = await chromium.launchPersistentContext(this.profileDir, {
       channel: 'chrome',
       headless: process.env.ZAYCEV_BOT_HEADLESS === '1',
@@ -171,14 +185,19 @@ export class ZaycevBrowser {
       locale: 'ru-RU',
       args: captureLaunchArgs(this.captureTitle),
     })
+    this.context.on('close', () => this.noteCrash('browser closed'))
     this.searchPage = null
     this.page = this.context.pages()[0] ?? (await this.context.newPage())
     await this.page.goto(this.homeUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
     await this.dismissOverlays()
+    const arm = this.page.locator('#arm')
+    if (await arm.count()) await arm.click({ timeout: 2000 }).catch(() => undefined)
     return { already: false, href: this.page.url(), title: await this.page.title() }
   }
 
   async stop() {
+    this.intentionalStop = true
+    this.crashHandler = null
     await this.context?.close().catch(() => undefined)
     this.context = null
     this.page = null
@@ -734,8 +753,17 @@ export class ZaycevBrowser {
       }
     })
     if (!capture) return { ok: false, error: 'CAPTURE_PAGE_MISSING' }
+    capture.on('close', () => this.noteCrash('capture closed'))
     await capture.click('#share-auto')
-    return { ok: true, href: capture.url() }
+    const deadline = Date.now() + 20_000
+    let report = null
+    while (Date.now() < deadline) {
+      report = await capture.evaluate(() => globalThis.__swipeCapture ?? null).catch(() => null)
+      if (report?.error) return { ok: false, error: String(report.error), report }
+      if (captureConfirmed(report)) return { ok: true, href: capture.url(), report }
+      await capture.waitForTimeout(250)
+    }
+    return { ok: false, error: 'CAPTURE_UNCONFIRMED', report }
   }
 
   async ensure() {

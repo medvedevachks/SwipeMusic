@@ -212,6 +212,11 @@ export function onZaycevUserLogout(userId: string): void {
   for (const hook of logoutHooks) hook(userId)
 }
 
+export function addZaycevLogoutHook(hook: (userId: string) => void): () => void {
+  logoutHooks.add(hook)
+  return () => logoutHooks.delete(hook)
+}
+
 function tokenHub(directory: BridgeDirectory, token: string, expected: string): BridgeHub | null {
   const owned = directory.hubForToken(token)
   if (owned) return owned.hub as BridgeHub
@@ -548,12 +553,12 @@ function hubForHttp(
   return null
 }
 
-export function handleAudioBridgeHttp(
+export async function handleAudioBridgeHttp(
   req: IncomingMessage,
   res: ServerResponse,
   context: AudioBridgeContext,
   directory: BridgeDirectory,
-): boolean {
+): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   if (!url.pathname.startsWith(AUDIO_BRIDGE_HTTP_PREFIX)) {
     return false
@@ -571,6 +576,35 @@ export function handleAudioBridgeHttp(
 
   const method = (req.method ?? 'GET').toUpperCase()
   const path = url.pathname
+
+  if (method === 'POST' && path === `${AUDIO_BRIDGE_HTTP_PREFIX}/release`) {
+    const secret = audioBridgeSecret()
+    const authHeader = req.headers.authorization
+    const presented =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : ''
+    if (!secret || presented !== secret) {
+      sendJson(res, 401, { error: 'UNAUTHENTICATED' })
+      return true
+    }
+    const chunks: Buffer[] = []
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    let userId = ''
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { userId?: unknown }
+      if (typeof parsed.userId === 'string') userId = parsed.userId
+    } catch {
+      userId = ''
+    }
+    if (!userId || userId.length > 80) {
+      sendJson(res, 400, { error: 'USER_REQUIRED' })
+      return true
+    }
+    directory.close(userId)
+    sendJson(res, 200, { ok: true })
+    return true
+  }
 
   if (method === 'GET' && path === `${AUDIO_BRIDGE_HTTP_PREFIX}/status`) {
     const session = peekSession(req, context)

@@ -92,6 +92,30 @@ async function register(baseUrl: string) {
   return { email, password, cookie: cookie.split(';')[0] }
 }
 
+test('release ignores a session cookie and accepts the bridge secret', async () => {
+  const ctx = await startServer()
+  try {
+    const user = await register(ctx.baseUrl)
+    const denied = await fetch(`${ctx.baseUrl}/api/dev/audio-bridge/release`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: user.cookie, Origin: LOOPBACK_ORIGIN },
+      body: JSON.stringify({ userId: 'someone-else' }),
+    })
+    assert.equal(denied.status, 401)
+    const allowed = await fetch(`${ctx.baseUrl}/api/dev/audio-bridge/release`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${BRIDGE_SECRET}`,
+      },
+      body: JSON.stringify({ userId: 'user-a' }),
+    })
+    assert.equal(allowed.status, 200)
+  } finally {
+    await closeServer(ctx)
+  }
+})
+
 test('audio-bridge status requires auth', async () => {
   const ctx = await startServer()
   try {

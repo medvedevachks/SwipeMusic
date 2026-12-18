@@ -8,10 +8,12 @@ import {
 } from '../auth/rateLimit.ts'
 import { createPasswordWorkLimiter, type PasswordWorkLimiter } from '../auth/passwordWork.ts'
 import {
+  addZaycevLogoutHook,
   attachAudioBridge,
   handleAudioBridgeHttp,
   type AudioBridgeState,
 } from '../dev/audioBridge.ts'
+import { stopStandSession } from '../dev/standLogout.ts'
 import type { MailSender } from '../mail/MailSender.ts'
 import { handleAuthRequest } from './authRoutes.ts'
 import { handleLibraryRequest } from './libraryRoutes.ts'
@@ -20,6 +22,7 @@ import {
   handleYandexProviderRequest,
   type YandexRouteContext,
 } from './yandexRoutes.ts'
+import { isTrustedProxyPeer } from './clientIp.ts'
 import { evaluateOrigin } from './originPolicy.ts'
 import { handleRuntimeConfig, RUNTIME_CONFIG_PATH } from './runtimeConfig.ts'
 import { handleHealth, handleYandexFetchProxy, handleYandexOauthProxy } from './yandexEdge.ts'
@@ -55,13 +58,18 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
   }
 
   const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const standRelease =
+      (req.method ?? 'GET').toUpperCase() === 'POST' &&
+      url.pathname === '/api/dev/audio-bridge/release' &&
+      isTrustedProxyPeer(req.socket?.remoteAddress)
     const originDecision = evaluateOrigin({
       method: req.method ?? 'GET',
       origin: req.headers.origin,
       secFetchSite: req.headers['sec-fetch-site'],
       allowedOrigins: options.config.allowedOrigins,
     })
-    if (!originDecision.ok) {
+    if (!originDecision.ok && !standRelease) {
       const payload = JSON.stringify({ error: 'FORBIDDEN_ORIGIN' })
       res.writeHead(403, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -72,7 +80,6 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
       return
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     const { pathname } = url
     const handler = pathname.startsWith('/api/dev/audio-bridge')
       ? Promise.resolve(
@@ -135,6 +142,10 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
   const bridge = attachAudioBridge(server, options)
   attached.hub = bridge.hub
   attached.directory = bridge.directory
+  const removeStandStop = addZaycevLogoutHook((userId) => {
+    void stopStandSession(userId)
+  })
+  server.on('close', () => removeStandStop())
   server.audioBridgeState = () => ({ ...bridge.hub.state })
 
   return server
