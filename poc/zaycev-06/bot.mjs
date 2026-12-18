@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { choosePlayControl, playerMatchesHit, summarizePlayControls } from './playTarget.mjs'
 import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
+import { captureLaunchArgs } from '../zaycev-09/captureLaunch.mjs'
 import {
   classifySearchSnapshot,
   queryFromSearchUrl,
@@ -111,6 +112,9 @@ export class ZaycevBrowser {
     this.lastError = null
     this.lastHits = []
     this.artifactDir = options.artifactDir ?? ARTIFACTS
+    this.profileDir = options.profileDir ?? PROFILE
+    this.captureTitle = options.captureTitle ?? null
+    this.homeUrl = options.homeUrl ?? 'https://zaycev.net/'
     this.searchTimeoutMs = options.searchTimeoutMs ?? 20000
     this.searchPollMs = options.searchPollMs ?? 200
   }
@@ -140,7 +144,7 @@ export class ZaycevBrowser {
     }
     try {
       this.page = await this.context.newPage()
-      await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+      await this.page.goto(this.homeUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
       await this.dismissOverlays()
       return { already: false, href: this.page.url(), title: await this.page.title() }
     } catch {
@@ -158,17 +162,18 @@ export class ZaycevBrowser {
     }
     const reopened = await this.reopenPlayer()
     if (reopened) return reopened
-    mkdirSync(PROFILE, { recursive: true })
+    mkdirSync(this.profileDir, { recursive: true })
     mkdirSync(this.artifactDir, { recursive: true })
-    this.context = await chromium.launchPersistentContext(PROFILE, {
+    this.context = await chromium.launchPersistentContext(this.profileDir, {
       channel: 'chrome',
       headless: process.env.ZAYCEV_BOT_HEADLESS === '1',
       viewport: { width: 1400, height: 900 },
       locale: 'ru-RU',
+      args: captureLaunchArgs(this.captureTitle),
     })
     this.searchPage = null
     this.page = this.context.pages()[0] ?? (await this.context.newPage())
-    await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+    await this.page.goto(this.homeUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
     await this.dismissOverlays()
     return { already: false, href: this.page.url(), title: await this.page.title() }
   }
@@ -708,6 +713,29 @@ export class ZaycevBrowser {
     const delta = Math.abs((after.progressFill ?? 0) - (before.progressFill ?? 0))
     await this.screenshot('seek.png')
     return { ok: delta >= 30, delta, before, after }
+  }
+
+  async pinCaptureTitle() {
+    if (!this.captureTitle || this.pageClosed()) return
+    await this.page.evaluate((title) => {
+      document.title = title
+    }, this.captureTitle)
+  }
+
+  async autoCapture(raw) {
+    await this.pinCaptureTitle()
+    const opened = await this.openCapture(raw)
+    if (!opened.ok) return opened
+    const capture = this.context.pages().find((page) => {
+      try {
+        return new URL(page.url()).pathname === '/capture'
+      } catch {
+        return false
+      }
+    })
+    if (!capture) return { ok: false, error: 'CAPTURE_PAGE_MISSING' }
+    await capture.click('#share-auto')
+    return { ok: true, href: capture.url() }
   }
 
   async ensure() {

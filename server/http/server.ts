@@ -51,6 +51,7 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
 
   const attached = {
     hub: null as ReturnType<typeof attachAudioBridge>['hub'] | null,
+    directory: null as ReturnType<typeof attachAudioBridge>['directory'] | null,
   }
 
   const server = createServer((req, res) => {
@@ -76,7 +77,7 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
     const handler = pathname.startsWith('/api/dev/audio-bridge')
       ? Promise.resolve(
           attached.hub
-            ? handleAudioBridgeHttp(req, res, options, attached.hub)
+            ? handleAudioBridgeHttp(req, res, options, attached.directory!)
             : (() => {
                 const payload = JSON.stringify({ error: 'NOT_FOUND' })
                 res.writeHead(404, {
@@ -101,6 +102,7 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
               nodeEnv: options.config.nodeEnv,
               db: options.db,
               config: options.config,
+              bridges: attached.directory ?? undefined,
             })
       : pathname.startsWith('/api/yandex-oauth')
         ? handleYandexOauthProxy(req, res, options)
@@ -132,6 +134,7 @@ export function createAuthServer(options: AuthServerOptions): AuthServerWithBrid
 
   const bridge = attachAudioBridge(server, options)
   attached.hub = bridge.hub
+  attached.directory = bridge.directory
   server.audioBridgeState = () => ({ ...bridge.hub.state })
 
   return server

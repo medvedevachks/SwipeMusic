@@ -3,6 +3,7 @@ import { isTrustedProxyPeer } from './clientIp.ts'
 import { peekSession, sendJson } from './currentUser.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AppConfig } from '../config/env.ts'
+import type { BridgeDirectory } from '../dev/bridgeDirectory.ts'
 
 const MAX_BODY = 32_000
 const ALLOWED_OPS = new Set([
@@ -24,6 +25,7 @@ export type ZaycevStandProxyContext = {
   standUrl?: string
   token?: string
   fetchImpl?: typeof fetch
+  bridges?: BridgeDirectory
 }
 
 function standToken(explicit?: string): string | null {
@@ -118,7 +120,8 @@ export async function handleZaycevStandProxy(
     sendJson(res, 405, { error: 'METHOD_NOT_ALLOWED' })
     return
   }
-  if (!peekSession(req, context)) {
+  const session = peekSession(req, context)
+  if (!session) {
     sendJson(res, 401, { error: 'UNAUTHENTICATED' })
     return
   }
@@ -139,6 +142,16 @@ export async function handleZaycevStandProxy(
     return
   }
 
+  const bridge = context.bridges?.open(session.userId)
+  const { userId: _userId, publisherToken: _publisherToken, captureTitle: _captureTitle, ...clientBody } =
+    command.body
+  const forwarded = {
+    ...clientBody,
+    userId: session.userId,
+    ...(bridge
+      ? { publisherToken: bridge.publisherToken, captureTitle: bridge.captureTitle }
+      : {}),
+  }
   const fetchImpl = context.fetchImpl ?? fetch
   let response: Response
   try {
@@ -148,7 +161,7 @@ export async function handleZaycevStandProxy(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(command.body),
+      body: JSON.stringify(forwarded),
       signal: AbortSignal.timeout(60_000),
     })
   } catch {
@@ -156,7 +169,17 @@ export async function handleZaycevStandProxy(
     return
   }
 
-  const text = await response.text()
+  let text = await response.text()
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      delete parsed.publisherToken
+      delete parsed.captureTitle
+      text = JSON.stringify(parsed)
+    }
+  } catch {
+    /* Команда ответила не JSON. Клиенту уходит исходный текст. */
+  }
   res.writeHead(response.status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',

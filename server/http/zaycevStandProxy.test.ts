@@ -101,15 +101,20 @@ test('zaycev stand proxy requires a session and forwards only the server token',
         Origin: 'http://127.0.0.1:5173',
         Cookie: cookie,
       },
-      body: JSON.stringify({ op: 'pause' }),
+      body: JSON.stringify({ op: 'pause', userId: 'other-user', publisherToken: 'stolen' }),
     })
     assert.equal(ok.status, 200)
-    const body = (await ok.json()) as { after: { playing: boolean; playerInfo: string } }
+    const body = (await ok.json()) as { after: { playing: boolean; playerInfo: string }; publisherToken?: string }
     assert.equal(body.after.playing, false)
     assert.equal(body.after.playerInfo, 'Крылья Rozhden')
+    assert.equal(body.publisherToken, undefined)
     assert.equal(standHits.length, 1)
     assert.equal(standHits[0]?.authorization, 'Bearer stand-secret-for-test')
-    assert.equal(JSON.parse(standHits[0]?.body ?? '{}').op, 'pause')
+    const forwarded = JSON.parse(standHits[0]?.body ?? '{}') as { op: string; userId: string; publisherToken?: string }
+    assert.equal(forwarded.op, 'pause')
+    assert.notEqual(forwarded.userId, 'other-user')
+    assert.equal(typeof forwarded.userId, 'string')
+    assert.equal(forwarded.publisherToken === 'stolen', false)
   } finally {
     if (previousToken === undefined) delete process.env.ZAYCEV_STAND_TOKEN
     else process.env.ZAYCEV_STAND_TOKEN = previousToken

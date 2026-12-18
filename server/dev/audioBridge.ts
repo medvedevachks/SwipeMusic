@@ -10,6 +10,7 @@ import { isTrustedProxyPeer } from '../http/clientIp.ts'
 import { peekSession, sendJson } from '../http/currentUser.ts'
 import { currentLanTurn, iceConfigFromTurn } from './lanTurn.ts'
 import { decideViewerHello } from '../../src/services/zaycevPlayback/viewerClaim.ts'
+import { createBridgeDirectory, type BridgeDirectory } from './bridgeDirectory.ts'
 
 const POC_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../poc/zaycev-05')
 
@@ -201,37 +202,54 @@ function readBearerFromProtocols(header: string | string[] | undefined): string 
   return null
 }
 
+type BridgeAuth =
+  | { ok: true; userId: string | null; via: 'session' | 'token'; hub: BridgeHub }
+  | { ok: false; status: number; error: string }
+
+const logoutHooks = new Set<(userId: string) => void>()
+
+export function onZaycevUserLogout(userId: string): void {
+  for (const hook of logoutHooks) hook(userId)
+}
+
+function tokenHub(directory: BridgeDirectory, token: string, expected: string): BridgeHub | null {
+  const owned = directory.hubForToken(token)
+  if (owned) return owned.hub as BridgeHub
+  if (token === expected) return directory.legacy as BridgeHub
+  return null
+}
+
 function authorizeUpgrade(
   req: IncomingMessage,
   context: AudioBridgeContext,
-): { ok: true; userId: string | null; via: 'session' | 'token' } | { ok: false; status: number; error: string } {
+  directory: BridgeDirectory,
+): BridgeAuth {
   const expected = audioBridgeSecret()
   if (!expected) {
     return { ok: false, status: 404, error: 'NOT_FOUND' }
   }
 
-  const auth = req.headers.authorization
-  if (typeof auth === 'string' && auth.startsWith('Bearer ')) {
-    const token = auth.slice('Bearer '.length).trim()
-    if (token && token === expected) {
-      return { ok: true, userId: null, via: 'token' }
-    }
-    return { ok: false, status: 401, error: 'INVALID_TOKEN' }
-  }
-
-  const protoToken = readBearerFromProtocols(req.headers['sec-websocket-protocol'])
-  if (protoToken) {
-    if (protoToken === expected) {
-      return { ok: true, userId: null, via: 'token' }
-    }
-    return { ok: false, status: 401, error: 'INVALID_TOKEN' }
+  const header = req.headers.authorization
+  const headerToken =
+    typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : ''
+  const token = headerToken || readBearerFromProtocols(req.headers['sec-websocket-protocol']) || ''
+  if (token) {
+    const hub = tokenHub(directory, token, expected)
+    if (!hub) return { ok: false, status: 401, error: 'INVALID_TOKEN' }
+    const owned = directory.hubForToken(token)
+    return { ok: true, userId: owned?.userId ?? null, via: 'token', hub }
   }
 
   const session = peekSession(req, context)
   if (!session) {
     return { ok: false, status: 401, error: 'UNAUTHENTICATED' }
   }
-  return { ok: true, userId: session.userId, via: 'session' }
+  const owned = directory.hubForUser(session.userId)
+  if (owned) return { ok: true, userId: session.userId, via: 'session', hub: owned.hub as BridgeHub }
+  if (directory.sessionCount() === 0) {
+    return { ok: true, userId: session.userId, via: 'session', hub: directory.legacy as BridgeHub }
+  }
+  return { ok: false, status: 403, error: 'NO_SESSION' }
 }
 
 function parseJsonMessage(raw: WebSocket.RawData): Record<string, unknown> | null {
@@ -254,9 +272,13 @@ function isControlAction(value: unknown): value is ControlAction {
 export function attachAudioBridge(
   server: Server,
   context: AudioBridgeContext,
-): { hub: BridgeHub; wss: WebSocketServer } {
+): { hub: BridgeHub; directory: BridgeDirectory; wss: WebSocketServer } {
   const enabled = isFeatureEnabled(context.config)
   const hub = createHub(enabled)
+  const directory = createBridgeDirectory(() => createHub(enabled), hub)
+  const closeUser = (userId: string) => directory.close(userId)
+  logoutHooks.add(closeUser)
+  server.on('close', () => logoutHooks.delete(closeUser))
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -294,7 +316,7 @@ export function attachAudioBridge(
       return
     }
 
-    const auth = authorizeUpgrade(req, context)
+    const auth = authorizeUpgrade(req, context, directory)
     if (!auth.ok) {
       socket.write(`HTTP/1.1 ${auth.status} Unauthorized\r\nConnection: close\r\n\r\n`)
       socket.destroy()
@@ -307,19 +329,19 @@ export function attachAudioBridge(
   })
 
   const viewerBeat = setInterval(() => {
-    const viewer = hub.viewer
-    if (!viewer) {
-      return
-    }
-    if (viewer.alive === false) {
-      viewer.socket.terminate()
-      return
-    }
-    viewer.alive = false
-    try {
-      viewer.socket.ping()
-    } catch {
-      viewer.socket.terminate()
+    for (const currentHub of directory.allHubs()) {
+      const viewer = currentHub.viewer
+      if (!viewer) continue
+      if (viewer.alive === false) {
+        viewer.socket.terminate()
+        continue
+      }
+      viewer.alive = false
+      try {
+        viewer.socket.ping()
+      } catch {
+        viewer.socket.terminate()
+      }
     }
   }, 15_000)
   viewerBeat.unref?.()
@@ -330,8 +352,9 @@ export function attachAudioBridge(
     (
       socket: WebSocket,
       _req: IncomingMessage,
-      auth: { ok: true; userId: string | null; via: 'session' | 'token' },
+      auth: { ok: true; userId: string | null; via: 'session' | 'token'; hub: BridgeHub },
     ) => {
+      const hub = auth.hub
       let client: BridgeClient | null = null
 
       send(socket, { type: 'hello-ack', state: hub.state })
@@ -502,14 +525,34 @@ export function attachAudioBridge(
     },
   )
 
-  return { hub, wss }
+  return { hub, directory, wss }
+}
+
+function hubForHttp(
+  req: IncomingMessage,
+  context: AudioBridgeContext,
+  directory: BridgeDirectory,
+): BridgeHub | null {
+  const secret = audioBridgeSecret()
+  const header = req.headers.authorization
+  const bearer =
+    typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : ''
+  if (bearer) {
+    return secret ? tokenHub(directory, bearer, secret) : null
+  }
+  const session = peekSession(req, context)
+  if (!session) return null
+  const owned = directory.hubForUser(session.userId)
+  if (owned) return owned.hub as BridgeHub
+  if (directory.sessionCount() === 0) return directory.legacy as BridgeHub
+  return null
 }
 
 export function handleAudioBridgeHttp(
   req: IncomingMessage,
   res: ServerResponse,
   context: AudioBridgeContext,
-  hub: BridgeHub,
+  directory: BridgeDirectory,
 ): boolean {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   if (!url.pathname.startsWith(AUDIO_BRIDGE_HTTP_PREFIX)) {
@@ -521,7 +564,7 @@ export function handleAudioBridgeHttp(
     return true
   }
 
-  if (!hub.state.enabled) {
+  if (!directory.legacy.state.enabled) {
     sendJson(res, 404, { error: 'NOT_FOUND' })
     return true
   }
@@ -533,13 +576,16 @@ export function handleAudioBridgeHttp(
     const session = peekSession(req, context)
     const auth = req.headers.authorization
     const secret = audioBridgeSecret()
-    const tokenOk =
-      secret !== null &&
-      typeof auth === 'string' &&
-      auth.startsWith('Bearer ') &&
-      auth.slice('Bearer '.length).trim() === secret
-    if (!session && !tokenOk) {
+    const presented =
+      typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : ''
+    const tokenOk = secret !== null && presented === secret
+    if (!session && !tokenOk && !directory.hubForToken(presented)) {
       sendJson(res, 401, { error: 'UNAUTHENTICATED' })
+      return true
+    }
+    const hub = hubForHttp(req, context, directory)
+    if (!hub) {
+      sendJson(res, 404, { error: 'NO_SESSION' })
       return true
     }
     sendJson(res, 200, { ok: true, state: hub.state })

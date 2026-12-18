@@ -28,6 +28,8 @@ dist-ssr
 *.sln
 *.sw?
 
+poc/zaycev-09/profiles/
+
 # Windows production runtime data
 /data/
 /secrets/

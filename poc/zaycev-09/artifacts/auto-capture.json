@@ -1,0 +1,48 @@
+{
+  "withFlag": {
+    "browser": "158.0.8127.108",
+    "flag": true,
+    "titles": [
+      "SwipeZaycevTarget",
+      "Swipe Capture Page"
+    ],
+    "supported": true,
+    "audioTracks": 1,
+    "videoTracks": 1,
+    "audioLabel": "Tab audio",
+    "videoLabel": "web-contents-media-stream://D04FAB1B7FDCCBDAFC4F8FB1954FEF59",
+    "surface": "browser",
+    "suppressLocalAudioPlayback": true,
+    "rms": 0.09312458974853913,
+    "pageTitle": "Swipe Capture Page"
+  },
+  "recovered": {
+    "browser": "158.0.8127.108",
+    "flag": true,
+    "titles": [
+      "SwipeZaycevTarget",
+      "Swipe Capture Page"
+    ],
+    "supported": true,
+    "audioTracks": 1,
+    "videoTracks": 1,
+    "audioLabel": "Tab audio",
+    "videoLabel": "web-contents-media-stream://F064857F85A93D9AF728E8BAA832AF42",
+    "surface": "browser",
+    "suppressLocalAudioPlayback": true,
+    "rms": 0.06686799302257838,
+    "pageTitle": "Swipe Capture Page"
+  },
+  "withoutFlag": {
+    "browser": "158.0.8127.108",
+    "flag": false,
+    "titles": [
+      "SwipeZaycevTarget",
+      "Swipe Capture Page"
+    ],
+    "supported": true,
+    "error": "PermissionTimeout",
+    "message": "permission dialog was not completed",
+    "pageTitle": "Swipe Capture Page"
+  }
+}

@@ -27,6 +27,7 @@
     <button id="tone" type="button">Включить свой тон</button>
     <button id="share-self" type="button">Разрешить звук этой вкладки</button>
     <button id="share-other" type="button">Разрешить звук вкладки Zaycev</button>
+    <button id="share-auto" type="button" data-title="">Автозахват вкладки Zaycev</button>
     <button id="stop-tone" type="button">Остановить тон</button>
   </p>
   <video id="preview" muted playsinline></video>
@@ -40,6 +41,7 @@
     const signalUrl = __SIGNAL_JSON__
     const token = __BRIDGE_TOKEN_JSON__
     const iceConfig = __ICE_JSON__
+    const captureTitle = document.querySelector('#share-auto')?.dataset.title || null
     const sourceEl = document.querySelector('#source')
     const meterEl = document.querySelector('#meter')
     const iceEl = document.querySelector('#ice')
@@ -418,6 +420,17 @@
     }
 
     document.querySelector('#share-self').addEventListener('click', () => share(true))
+    document.querySelector('#share-auto').addEventListener('click', () => {
+      if (tone) {
+        tone.osc.stop()
+        tone.ctx.close()
+        tone = null
+      }
+      if (captureTitle) {
+        note('Автозахват ищет вкладку «' + captureTitle + '». На этой странице тон не включается.')
+      }
+      share(false)
+    })
     document.querySelector('#share-other').addEventListener('click', () => {
       if (tone) {
         tone.osc.stop()

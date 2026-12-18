@@ -11,5 +11,13 @@ export function capturePageUrl(value) {
   if (url.username || url.password) {
     return null
   }
-  return url.origin + url.pathname
+  const session = url.searchParams.get('session')
+  const keys = [...url.searchParams.keys()]
+  if (keys.length > 1 || (keys.length === 1 && keys[0] !== 'session')) {
+    return null
+  }
+  if (session && !/^[0-9a-f-]{36}$/i.test(session)) {
+    return null
+  }
+  return url.origin + url.pathname + (session ? `?session=${session}` : '')
 }
