@@ -29,6 +29,7 @@
 - Код ручной приёмки 08: `975cf088f7cf5fdee93f796670c6151e40bb9976`
 - Отчёт PASS 08: `0b50797cf7d1c7baa351b0a0861b1e14d4c4fcec`
 - Код 09: `309fd092239bb33d4ea3c43ab46d2df93d59e7ca`
+- Исправления 09B: `ad1e223327d92fd1167319a10bb2dde26381f548`
 - PR: https://github.com/medvedevachks/SwipeMusic/pull/27
 - PR #26 не менялся. Develop и production не менялись.
 
