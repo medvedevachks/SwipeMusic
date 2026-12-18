@@ -12,6 +12,7 @@ import {
   createSessionRepository,
   SESSION_COOKIE,
 } from '../auth/sessions.ts'
+import { onZaycevUserLogout } from '../dev/audioBridge.ts'
 import {
   createUserRepository,
   isUniqueConstraintError,
@@ -226,7 +227,9 @@ export async function handleAuthRequest(
   if (method === 'POST' && path === '/api/auth/logout') {
     const token = sessionToken(req)
     if (token) {
+      const current = sessions.findByToken(token)
       sessions.deleteByToken(token)
+      if (current) onZaycevUserLogout(current.userId)
     }
     res.setHeader('Set-Cookie', serializeClearSessionCookie(context.config))
     sendJson(res, 200, { ok: true })

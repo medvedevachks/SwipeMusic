@@ -1,0 +1,29 @@
+{
+  "port": 8809,
+  "zaycev": {
+    "http": 422,
+    "ms": 1451,
+    "started": false,
+    "publisherConnected": false,
+    "audioTracks": 0,
+    "surface": null,
+    "suppressLocalAudioPlayback": null,
+    "viewerConnected": false,
+    "inboundPackets": 0,
+    "error": "page.goto: net::ERR_CONNECTION_CLOSED at https://zaycev.net/\nCall log:\n  - navigating to \"https://zaycev.net/\", waiting until \"domcontentloaded\"\n"
+  },
+  "local": {
+    "http": 200,
+    "ms": 3614,
+    "started": true,
+    "publisherConnected": true,
+    "audioTracks": 1,
+    "surface": "browser",
+    "suppressLocalAudioPlayback": true,
+    "viewerConnected": true,
+    "inboundPackets": 12,
+    "error": null,
+    "connection": "connected",
+    "note": "local tab, not zaycev.net"
+  }
+}

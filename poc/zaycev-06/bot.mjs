@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { choosePlayControl, playerMatchesHit, summarizePlayControls } from './playTarget.mjs'
 import { capturePageUrl } from '../zaycev-07/captureUrl.mjs'
+import { captureConfirmed, captureLaunchArgs } from '../zaycev-09/captureLaunch.mjs'
 import {
   classifySearchSnapshot,
   queryFromSearchUrl,
@@ -111,8 +112,24 @@ export class ZaycevBrowser {
     this.lastError = null
     this.lastHits = []
     this.artifactDir = options.artifactDir ?? ARTIFACTS
+    this.profileDir = options.profileDir ?? PROFILE
+    this.captureTitle = options.captureTitle ?? null
+    this.homeUrl = options.homeUrl ?? 'https://zaycev.net/'
     this.searchTimeoutMs = options.searchTimeoutMs ?? 20000
     this.searchPollMs = options.searchPollMs ?? 200
+    this.intentionalStop = false
+    this.crashHandler = null
+  }
+
+  watchCrash(handler) {
+    this.crashHandler = handler
+  }
+
+  noteCrash(reason) {
+    if (this.intentionalStop) return
+    const handler = this.crashHandler
+    this.crashHandler = null
+    if (handler) handler(reason)
   }
 
   pageClosed() {
@@ -140,7 +157,7 @@ export class ZaycevBrowser {
     }
     try {
       this.page = await this.context.newPage()
-      await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+      await this.page.goto(this.homeUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
       await this.dismissOverlays()
       return { already: false, href: this.page.url(), title: await this.page.title() }
     } catch {
@@ -158,22 +175,29 @@ export class ZaycevBrowser {
     }
     const reopened = await this.reopenPlayer()
     if (reopened) return reopened
-    mkdirSync(PROFILE, { recursive: true })
+    mkdirSync(this.profileDir, { recursive: true })
     mkdirSync(this.artifactDir, { recursive: true })
-    this.context = await chromium.launchPersistentContext(PROFILE, {
+    this.intentionalStop = false
+    this.context = await chromium.launchPersistentContext(this.profileDir, {
       channel: 'chrome',
       headless: process.env.ZAYCEV_BOT_HEADLESS === '1',
       viewport: { width: 1400, height: 900 },
       locale: 'ru-RU',
+      args: captureLaunchArgs(this.captureTitle),
     })
+    this.context.on('close', () => this.noteCrash('browser closed'))
     this.searchPage = null
     this.page = this.context.pages()[0] ?? (await this.context.newPage())
-    await this.page.goto('https://zaycev.net/', { waitUntil: 'domcontentloaded', timeout: 45000 })
+    await this.page.goto(this.homeUrl, { waitUntil: 'domcontentloaded', timeout: 45000 })
     await this.dismissOverlays()
+    const arm = this.page.locator('#arm')
+    if (await arm.count()) await arm.click({ timeout: 2000 }).catch(() => undefined)
     return { already: false, href: this.page.url(), title: await this.page.title() }
   }
 
   async stop() {
+    this.intentionalStop = true
+    this.crashHandler = null
     await this.context?.close().catch(() => undefined)
     this.context = null
     this.page = null
@@ -708,6 +732,38 @@ export class ZaycevBrowser {
     const delta = Math.abs((after.progressFill ?? 0) - (before.progressFill ?? 0))
     await this.screenshot('seek.png')
     return { ok: delta >= 30, delta, before, after }
+  }
+
+  async pinCaptureTitle() {
+    if (!this.captureTitle || this.pageClosed()) return
+    await this.page.evaluate((title) => {
+      document.title = title
+    }, this.captureTitle)
+  }
+
+  async autoCapture(raw) {
+    await this.pinCaptureTitle()
+    const opened = await this.openCapture(raw)
+    if (!opened.ok) return opened
+    const capture = this.context.pages().find((page) => {
+      try {
+        return new URL(page.url()).pathname === '/capture'
+      } catch {
+        return false
+      }
+    })
+    if (!capture) return { ok: false, error: 'CAPTURE_PAGE_MISSING' }
+    capture.on('close', () => this.noteCrash('capture closed'))
+    await capture.click('#share-auto')
+    const deadline = Date.now() + 20_000
+    let report = null
+    while (Date.now() < deadline) {
+      report = await capture.evaluate(() => globalThis.__swipeCapture ?? null).catch(() => null)
+      if (report?.error) return { ok: false, error: String(report.error), report }
+      if (captureConfirmed(report)) return { ok: true, href: capture.url(), report }
+      await capture.waitForTimeout(250)
+    }
+    return { ok: false, error: 'CAPTURE_UNCONFIRMED', report }
   }
 
   async ensure() {
